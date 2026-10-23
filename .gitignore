@@ -29,3 +29,17 @@ backups/
 *.pem
 *.key
 *.p12
+*.bak
+*.backup
+*.dump
+*.sql
+*.sqlite3-journal
+logs/
+ngrok.yml
+.ngrok2/
+.claude/settings.local.json
+
+# Build and test output
+build/
+coverage/
+*.egg-info/
