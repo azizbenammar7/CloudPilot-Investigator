@@ -1,0 +1,279 @@
+"""Small deterministic incident sandbox: NOT a real production cloud."""
+import json
+import os
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# Checkout health in the 24 h before v2.4.1: what an approved rollback restores and what recovery is
+# verified against. p95 sits in the 420-700 ms band of slow provider authorizations plus app overhead.
+BASELINE = {"error_rate_pct": 0.3, "p95_latency_ms": 720}
+
+
+def db_path() -> Path:
+    return Path(os.environ.get("CLOUDPILOT_DB_PATH", "cloudpilot.db"))
+
+
+@contextmanager
+def conn(write: bool = False):
+    """write=True takes SQLite's write lock up front (BEGIN IMMEDIATE), so a
+    check-then-update sequence cannot interleave with another writer."""
+    path = db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=15)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    try:
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+        yield db
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def initialize():
+    with conn() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS service (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, release TEXT NOT NULL,
+          status TEXT NOT NULL, error_rate REAL NOT NULL, p95_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS incidents (
+          id TEXT PRIMARY KEY, service_id TEXT NOT NULL, title TEXT NOT NULL,
+          status TEXT NOT NULL, started_at TEXT NOT NULL, detected_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS deployments (
+          id TEXT PRIMARY KEY, service_id TEXT NOT NULL, version TEXT NOT NULL,
+          deployed_at TEXT NOT NULL, change_description TEXT NOT NULL,
+          is_stable INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, service_id TEXT NOT NULL,
+          severity TEXT NOT NULL, message TEXT NOT NULL, at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS proposals (
+          id TEXT PRIMARY KEY, incident_id TEXT NOT NULL,
+          target_release TEXT NOT NULL, reason TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','executed')),
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          created_by TEXT NOT NULL DEFAULT 'unknown'
+        );
+        CREATE TABLE IF NOT EXISTS audit (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+          actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS agent_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT, kind TEXT NOT NULL,
+          status TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', trace TEXT NOT NULL DEFAULT '[]',
+          error TEXT, created_at TEXT NOT NULL
+        );
+        """)
+        columns = {r["name"] for r in db.execute("PRAGMA table_info(proposals)")}
+        if "created_by" not in columns:  # databases created by the original starter
+            db.execute("ALTER TABLE proposals ADD COLUMN created_by TEXT NOT NULL DEFAULT 'unknown'")
+        # Columns added after the first release; rows that predate them stay NULL rather than get invented values.
+        if "at" not in {r["name"] for r in db.execute("PRAGMA table_info(logs)")}:
+            db.execute("ALTER TABLE logs ADD COLUMN at TEXT")
+        if "detected_at" not in {r["name"] for r in db.execute("PRAGMA table_info(incidents)")}:
+            db.execute("ALTER TABLE incidents ADD COLUMN detected_at TEXT")
+        existing = db.execute("SELECT count(*) FROM service").fetchone()[0]
+        if not existing:
+            _seed(db)
+
+
+def _seed(db):
+    # One timeline anchored to seed time, so the story stays ordered whenever the sandbox is (re)seeded.
+    # Logs are timestamped measurements; linking them to the release is left to the investigator.
+    # One failing checkout (req 7f3a): 3 attempts x 100 ms timeout + 1500 ms + 3000 ms backoff = 4800 ms,
+    # which is the p95 because 38% of checkouts (slow issuer routes) end this way.
+    t0 = datetime.now(timezone.utc)
+
+    def ago(seconds: float) -> str:
+        return (t0 - timedelta(seconds=seconds)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    first_failure = ago(875.2)
+    db.execute("INSERT INTO service VALUES (?,?,?,?,?,?)", ("checkout-api", "Checkout API", "v2.4.1", "degraded", 38.0, 4800))
+    db.execute("INSERT INTO incidents VALUES (?,?,?,?,?,?)",
+               ("INC-1042", "checkout-api", "Checkout failures after release", "open", first_failure, ago(540)))
+    db.executemany("INSERT INTO deployments VALUES (?,?,?,?,?,?)", [
+        ("dep-241", "checkout-api", "v2.4.1", ago(900), "Reduce payment gateway timeout to 100 ms", 0),
+        ("dep-240", "checkout-api", "v2.4.0", ago(24 * 3600), "Payment gateway timeout 3000 ms", 1),
+    ])
+    db.executemany("INSERT INTO logs (service_id,severity,message,at) VALUES (?,?,?,?)", [
+        ("checkout-api", "warning", "PaymentClient req=7f3a attempt 1/3 timed out after 100 ms; retrying in 1500 ms", ago(879.9)),
+        ("checkout-api", "warning", "PaymentClient req=7f3a attempt 2/3 timed out after 100 ms; retrying in 3000 ms", ago(878.3)),
+        ("checkout-api", "error", "PaymentGatewayTimeout req=7f3a attempt 3/3 timed out after 100 ms; POST /checkout -> 504 after 4800 ms", first_failure),
+        ("checkout-api", "info", "Payment provider authorization latency, last 24 h (unchanged): 59% under 100 ms, 41% at 420-700 ms on slow issuer routes", ago(720)),
+        ("checkout-api", "warning", "Checkout error rate 38% and p95 latency 4800 ms over the last 5 minutes "
+                                    f"(previous 24 h baseline: {BASELINE['error_rate_pct']}%, {BASELINE['p95_latency_ms']} ms)", ago(600)),
+        ("checkout-api", "info", "Database connection pool and CPU utilization within normal ranges", ago(480)),
+    ])
+    _audit(db, "system", "incident_seeded", "Incident INC-1042 initialized")
+
+
+def _audit(db, actor: str, action: str, detail: str):
+    db.execute("INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)", (now(), actor, action, detail))
+
+
+def _one(query: str, args=()):
+    initialize()
+    with conn() as db:
+        row = db.execute(query, args).fetchone()
+        return dict(row) if row else None
+
+
+def _many(query: str, args=()):
+    initialize()
+    with conn() as db:
+        return [dict(r) for r in db.execute(query, args).fetchall()]
+
+
+def get_incident(incident_id="INC-1042"):
+    return _one("SELECT * FROM incidents WHERE id=?", (incident_id,))
+
+
+def get_service(service_id="checkout-api"):
+    return _one("SELECT * FROM service WHERE id=?", (service_id,))
+
+
+def get_metrics(service_id="checkout-api"):
+    service = get_service(service_id)
+    if not service:
+        return {"error": "unknown service"}
+    return {"service_id": service_id, "error_rate_pct": service["error_rate"], "p95_latency_ms": service["p95_ms"], "status": service["status"],
+            "baseline_error_rate_pct": BASELINE["error_rate_pct"], "baseline_p95_latency_ms": BASELINE["p95_latency_ms"]}
+
+
+def get_logs(service_id="checkout-api"):
+    return _many("SELECT at,severity,message FROM logs WHERE service_id=? ORDER BY id DESC LIMIT 20", (service_id,))
+
+
+def get_deployments(service_id="checkout-api"):
+    return _many("SELECT version,deployed_at,change_description,is_stable FROM deployments WHERE service_id=? ORDER BY deployed_at DESC", (service_id,))
+
+
+def get_proposals(incident_id="INC-1042"):
+    return _many("SELECT * FROM proposals WHERE incident_id=? ORDER BY created_at DESC", (incident_id,))
+
+
+def audit_log():
+    return _many("SELECT * FROM audit ORDER BY id DESC LIMIT 50")
+
+
+def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = "client=- session=- rpc=-"):
+    """Server-side evidence that a tool was really invoked, independent of any agent trace.
+    `caller` correlates the row with the OAuth client and MCP session; it must never contain credentials."""
+    initialize()
+    with conn(write=True) as db:
+        _audit(db, actor, "tool_call", f"{tool} {json.dumps(arguments, sort_keys=True)[:500]} {caller}")
+
+
+def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str = "",
+                     trace: list | None = None, error: str | None = None) -> dict:
+    initialize()
+    with conn(write=True) as db:
+        cur = db.execute(
+            "INSERT INTO agent_runs (thread_id,kind,status,summary,trace,error,created_at) VALUES (?,?,?,?,?,?,?)",
+            (thread_id, kind, status, summary, json.dumps(trace or []), error, now()))
+        _audit(db, "backend", f"agent_run_{status}", f"{kind} thread={thread_id or '-'}")
+        return {"id": cur.lastrowid}
+
+
+def _run_row(row) -> dict | None:
+    if not row:
+        return None
+    run = dict(row)
+    run["trace"] = json.loads(run["trace"])
+    return run
+
+
+def latest_agent_run() -> dict | None:
+    return _run_row(_one("SELECT * FROM agent_runs ORDER BY id DESC LIMIT 1"))
+
+
+def known_thread(thread_id: str) -> bool:
+    return _one("SELECT 1 AS ok FROM agent_runs WHERE thread_id=? LIMIT 1", (thread_id,)) is not None
+
+
+def propose_rollback(incident_id: str, target_release: str, reason: str, actor: str = "mcp-agent") -> dict:
+    initialize()
+    if not reason.strip() or len(reason) > 2000:
+        return {"error": "reason must be 1-2000 characters"}
+    with conn(write=True) as db:
+        incident = db.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
+        if not incident or incident["status"] != "open":
+            return {"error": "open incident not found"}
+        dep = db.execute("SELECT * FROM deployments WHERE service_id=? AND version=? AND is_stable=1", (incident["service_id"], target_release)).fetchone()
+        if not dep:
+            return {"error": "target release is not a known stable deployment"}
+        current = db.execute("SELECT release FROM service WHERE id=?", (incident["service_id"],)).fetchone()
+        if current["release"] == target_release:
+            return {"error": "target is already active"}
+        existing = db.execute("SELECT * FROM proposals WHERE incident_id=? AND target_release=? AND status IN ('pending','approved') ORDER BY created_at DESC LIMIT 1", (incident_id,target_release)).fetchone()
+        if existing:
+            return dict(existing)  # idempotent proposal
+        pid = "prop-" + uuid.uuid4().hex[:10]
+        ts = now()
+        db.execute("INSERT INTO proposals (id,incident_id,target_release,reason,status,created_at,updated_at,created_by) VALUES (?,?,?,?,?,?,?,?)",
+                   (pid,incident_id,target_release,reason,"pending",ts,ts,actor))
+        _audit(db,actor,"proposal_created",f"{pid} target={target_release}")
+        return {"id":pid,"incident_id":incident_id,"target_release":target_release,"reason":reason,"status":"pending","created_at":ts,"updated_at":ts,"created_by":actor}
+
+
+def decide_proposal(proposal_id: str, approve: bool) -> dict:
+    """ONLY call from authenticated human-facing route (never expose as an MCP tool)."""
+    initialize()
+    with conn(write=True) as db:
+        row = db.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
+        if not row:
+            return {"error":"proposal not found"}
+        if row["status"] != "pending":
+            return {"error": "proposal is not pending"}
+        status = "approved" if approve else "rejected"
+        db.execute("UPDATE proposals SET status=?,updated_at=? WHERE id=?",(status,now(),proposal_id))
+        _audit(db,"human-reviewer", "proposal_"+status,proposal_id)
+        return {"id":proposal_id,"status":status}
+
+
+def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dict:
+    """Only a pre-approved proposal can change the simulated environment."""
+    initialize()
+    with conn(write=True) as db:
+        prop = db.execute("SELECT * FROM proposals WHERE id=?",(proposal_id,)).fetchone()
+        if not prop:
+            return {"error":"proposal not found"}
+        if prop["status"] == "executed":
+            return {"id":proposal_id,"status":"already_executed"}
+        if prop["status"] != "approved":
+            return {"error":"approval required"}
+        incident = db.execute("SELECT * FROM incidents WHERE id=?",(prop["incident_id"],)).fetchone()
+        if not incident or incident["status"] != "open":
+            return {"error":"incident is not open"}
+        # State transition + approval consumption are atomic in this SQLite transaction.
+        db.execute("UPDATE service SET release=?,status='healthy',error_rate=?,p95_ms=? WHERE id=?",
+                   (prop["target_release"],BASELINE["error_rate_pct"],BASELINE["p95_latency_ms"],incident["service_id"]))
+        db.execute("UPDATE incidents SET status='resolved' WHERE id=?",(prop["incident_id"],))
+        db.execute("UPDATE proposals SET status='executed',updated_at=? WHERE id=?",(now(),proposal_id))
+        _audit(db,actor,"rollback_executed",f"{proposal_id} -> {prop['target_release']}")
+        return {"id":proposal_id,"status":"executed","release":prop["target_release"],"health":"healthy"}
+
+
+def reset_sandbox():
+    """Authenticated demo-only reset. Don't expose on a public unauthenticated instance."""
+    initialize()
+    with conn(write=True) as db:
+        for table in ("agent_runs","audit","proposals","logs","deployments","incidents","service"):
+            db.execute(f"DELETE FROM {table}")
+        _seed(db)
+    return {"status":"reset"}
