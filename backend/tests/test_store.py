@@ -181,12 +181,22 @@ def test_run_outcome_comes_from_sandbox_state_not_agent_text():
     assert store.run_outcome(asked_questions=False) == "rollback_executed"
 
 
-def test_executed_rollback_without_healthy_service_is_not_recovery():
+@pytest.mark.parametrize("tampered", ["status='degraded'", "error_rate=12.0", "p95_ms=4800", "release='v2.4.1'"])
+def test_executed_rollback_without_recovered_service_is_not_recovery(tampered):
     p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
     store.decide_proposal(p["id"],True)
     store.execute_approved_rollback(p["id"])
     with store.conn(write=True) as db:
-        db.execute("UPDATE service SET status='degraded', error_rate=12.0")
+        db.execute(f"UPDATE service SET {tampered}")
+    assert store.run_outcome(asked_questions=False) == "incomplete"
+
+
+def test_executed_rollback_with_open_incident_is_not_recovery():
+    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    store.decide_proposal(p["id"],True)
+    store.execute_approved_rollback(p["id"])
+    with store.conn(write=True) as db:
+        db.execute("UPDATE incidents SET status='open'")
     assert store.run_outcome(asked_questions=False) == "incomplete"
 
 

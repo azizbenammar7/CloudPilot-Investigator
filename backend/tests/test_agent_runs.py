@@ -252,6 +252,17 @@ def test_repeated_and_parallel_calls_of_one_tool_stay_separate(client,monkeypatc
         ("get_recent_logs",1,"first"),("get_recent_logs",1,"second"),("get_service_metrics",2,"fourth"),("get_service_metrics",3,"third")]
 
 
+def test_overlapping_calls_sharing_a_correlation_id_are_paired_first_in_first_out(client,monkeypatch):
+    # If correlation_id turns out to be per message, two open calls of one tool are indistinguishable;
+    # completions are paired with the oldest open call, and neither call is merged away.
+    install_fake(monkeypatch,FakeRun([
+        tool_event("get_recent_logs","running",correlation_id=9),tool_event("get_recent_logs","running",correlation_id=9),
+        tool_event("get_recent_logs","success","a",correlation_id=9),tool_event("get_recent_logs","success","b",correlation_id=9),
+    ],message(MessageStatus.success,"done")))
+    trace=client.post("/api/investigations",headers=TOKEN).json()["trace"]
+    assert [(t["status"],t["detail"]) for t in trace] == [("success","a"),("success","b")]
+
+
 def test_tool_errors_and_unfinished_calls_keep_their_status(client,monkeypatch):
     install_fake(monkeypatch,FakeRun([
         tool_event("execute_approved_rollback","running",correlation_id=4),
