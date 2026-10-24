@@ -55,10 +55,13 @@ def health():
 
 @app.get("/api/dashboard")
 def dashboard():
+    latest = store.latest_agent_run()
+    if latest:
+        latest.pop("cost")  # billing data stays off this unauthenticated route; run responses (admin) carry it
     return {"incident":store.get_incident(), "service":store.get_service(), "metrics":store.get_metrics(),
             "logs":store.get_logs(), "deployments":store.get_deployments(),
             "proposals":store.get_proposals(), "audit":store.audit_log(),
-            "latest_run":store.latest_agent_run()}
+            "latest_run":latest}
 
 
 @app.post("/api/proposals/{proposal_id}/decision", dependencies=[Depends(require_admin)])
@@ -89,9 +92,11 @@ class _Trace:
 
     The SDK emits a `running` event and then a `success` or `error` event for the same step, sharing a
     correlation_id; each event also has its own stream id. The SDK does not say whether correlation_id is
-    unique per call, so phases are matched first-in-first-out on (correlation_id, tool name): repeated and
-    parallel calls of one tool stay separate either way. A terminal event with no open `running` entry gets
-    its own entry, and an entry still `running` when the stream ends is marked `incomplete`."""
+    unique per call, so phases are matched first-in-first-out on (correlation_id, tool name). Every call keeps
+    its own entry, but if two calls of the same tool are open under one correlation_id at once, nothing in the
+    events tells them apart and their results may be paired the wrong way round. A terminal event with no open
+    `running` entry gets its own entry (with no start time), and an entry still `running` when the stream ends
+    is marked `incomplete`. A tool_call event the SDK could not validate (an UnknownEvent) is still recorded."""
 
     def __init__(self, events):
         self._events = events
@@ -99,10 +104,13 @@ class _Trace:
         self._open: dict[tuple, list[dict]] = {}
 
     def add(self, event) -> None:
-        if isinstance(event, self._events.ToolCall):
-            key = ("tool", event.correlation_id, event.data.name)
-            fields = {"kind": "tool", "name": event.data.name, "description": event.data.description}
-            detail = event.data.error if event.status == "error" else event.data.message
+        if isinstance(event, self._events.ToolCall) or (
+                isinstance(event, self._events.UnknownEvent) and event.name == "tool_call"):
+            data = event.data.model_dump() if isinstance(event, self._events.ToolCall) else (event.data or {})
+            name = str(data.get("name") or "unknown tool")
+            key = ("tool", event.correlation_id, name)
+            fields = {"kind": "tool", "name": name, "description": str(data.get("description") or "")}
+            detail = data.get("error") if event.status == "error" else data.get("message")
         elif isinstance(event, self._events.LlmStep):
             key = ("thinking_step", event.correlation_id)
             fields, detail = {"kind": "thinking_step", "description": event.data.description}, None
@@ -113,14 +121,14 @@ class _Trace:
             entry = waiting.pop(0)
         else:
             entry = {**fields, "status": "running", "detail": "", "correlation_id": event.correlation_id,
-                     "event_ids": [], "started_at": event.at.isoformat()}
+                     "event_ids": [], "started_at": event.at.isoformat() if event.status == "running" else None}
             self.entries.append(entry)
             if event.status == "running":
                 waiting.append(entry)
         entry.update(fields, status=str(event.status), finished_at=None if event.status == "running" else event.at.isoformat())
         entry["event_ids"].append(event.id)
         if detail:
-            entry["detail"] = detail[:500]
+            entry["detail"] = str(detail)[:500]
 
     def close(self) -> list[dict]:
         for entry in self.entries:
@@ -143,7 +151,7 @@ async def _run_agent(thread_id: str | None):
     if not all((api_key,user_id,agent_id)):
         raise HTTPException(503,"Missing COMINTY_API_KEY, COMINTY_USER_ID or COMINTY_AGENT_ID")
     try:
-        from cominty_sdk import APIConnectionError, AsyncCominty, MessageStatus, StreamInterrupted, events
+        from cominty_sdk import APIError, AsyncCominty, InvalidParams, MessageStatus, StreamInterrupted, events
     except ImportError as exc:
         raise HTTPException(503,"Install backend/requirements.txt for cominty-sdk") from exc
     kind = "continue" if thread_id else "investigate"
@@ -165,7 +173,8 @@ async def _run_agent(thread_id: str | None):
     except ValueError as exc:  # raised locally for a malformed user id; never reaches Cominty
         raise HTTPException(503,"COMINTY_USER_ID is not a valid Cominty user id") from exc
     trace = _Trace(events)
-    run_thread, message_id, cost = thread_id, None, None
+    since = store.now()
+    run_thread, message_id, run_id, cost = thread_id, None, None, None
     try:
         async with client:
             if thread_id:
@@ -174,38 +183,55 @@ async def _run_agent(thread_id: str | None):
                 run = await client.chat.start(agent_id=agent_id, message=prompt, name="CloudPilot INC-1042", max_steps=8)
                 run_thread = str(run.thread.id)
             message_id = str(run.message_id)
+            # Saved before streaming, so the ids survive a lost stream, a cancelled request or a crash.
+            run_id = store.record_agent_run(run_thread, kind, "running", message_id=message_id)["id"]
             async for event in run:
                 if isinstance(event, events.Result):
                     cost = _cost(event.data.cost)
                 else:
                     trace.add(event)
             message = await run.result()
-    except Exception as exc:
-        # Once Cominty has accepted the message, or the connection dropped without an answer, the run may still
-        # be going on Cominty's side: that is "interrupted", not a confirmed failure. Never retried here, since a
-        # retry would start a second paid run. Only the exception class is reported, never provider bodies.
+    except BaseException as exc:
+        # Only an HTTP error answer, or parameters refused before sending, confirm that no run exists ("failed").
+        # Anything else may leave a run going on Cominty's side ("interrupted"). Never retried here, since a retry
+        # would start a second paid run. Only the exception class is reported, never provider bodies.
         name = type(exc).__name__
-        interrupted = message_id is not None or isinstance(exc, (APIConnectionError, StreamInterrupted))
-        status = "interrupted" if interrupted else "failed"
+        confirmed = message_id is None and isinstance(exc, (APIError, InvalidParams))
+        status = "failed" if confirmed else "interrupted"
         log.warning("Cominty %s run %s: %s", kind, status, name)
-        summary = exc.partial.content if isinstance(exc, StreamInterrupted) else ""
-        store.record_agent_run(run_thread, kind, status, summary=summary, trace=trace.close(), error=name,
-                               message_id=message_id, outcome=store.run_outcome(asked_questions=False), cost=cost)
-        if interrupted:
-            raise HTTPException(504, f"Lost the Cominty stream ({name}). The run may still be running on Cominty: "
-                                     "check the thread before starting another run.") from exc
-        raise HTTPException(502, f"Cominty request failed ({name}). Check server logs.") from exc
+        partial = exc.partial if isinstance(exc, StreamInterrupted) else None
+        questions = [q.model_dump(mode="json") for q in (partial.questions or [])] if partial else []
+        try:
+            store.record_agent_run(run_thread, kind, status, summary=partial.content if partial else "",
+                                   trace=trace.close(), error=name, message_id=message_id, cost=cost, questions=questions,
+                                   outcome=store.run_outcome(kind, since, asked_questions=bool(questions)), run_id=run_id)
+        except Exception as bookkeeping:  # must not hide the Cominty error; the "running" row (if any) remains
+            log.error("Could not record the %s run: %s", kind, type(bookkeeping).__name__)
+        if not isinstance(exc, Exception):  # cancellation or shutdown: recorded, now let it propagate
+            raise
+        if confirmed:
+            raise HTTPException(502, f"Cominty request failed ({name}). Check server logs.") from exc
+        if message_id is None:
+            raise HTTPException(504, f"No answer from Cominty ({name}). It may have started the run: check the "
+                                     "Cominty dashboard before starting another.") from exc
+        raise HTTPException(504, f"Lost the Cominty stream ({name}). The run may still be running on Cominty: "
+                                 "check the thread before starting another run.") from exc
     status = message.status.value if isinstance(message.status, MessageStatus) else str(message.status)
     questions = [q.model_dump(mode="json") for q in message.questions or []]
-    outcome = store.run_outcome(asked_questions=bool(questions))
+    outcome = store.run_outcome(kind, since, asked_questions=bool(questions))
     record = dict(summary=message.content, trace=trace.close(), message_id=message_id, outcome=outcome, cost=cost,
                   questions=questions)
+    if status in (MessageStatus.pending.value, MessageStatus.running.value):
+        # The stream ended on an unfinished message: Cominty did not report an end, so this is not a failure.
+        store.record_agent_run(run_thread, kind, "interrupted", error=f"stream_ended_{status}", run_id=run_id, **record)
+        raise HTTPException(504, f"The Cominty stream ended while the run was still {status}. "
+                                 "Check the thread before starting another run.")
     if status != MessageStatus.success.value:
         error = message.error_code or status
-        store.record_agent_run(run_thread, kind, "failed", error=error, **record)
+        store.record_agent_run(run_thread, kind, "failed", error=error, run_id=run_id, **record)
         raise HTTPException(502, f"Cominty run ended with status {status} ({error})")
     # "success" only means Cominty finished the message; `outcome` says what the sandbox state shows.
-    store.record_agent_run(run_thread, kind, "success", **record)
+    store.record_agent_run(run_thread, kind, "success", run_id=run_id, **record)
     return {"thread_id":run_thread, "status":"success", **record,
             "dashboard":dashboard(),"source":"cominty-managed-agent"}
 

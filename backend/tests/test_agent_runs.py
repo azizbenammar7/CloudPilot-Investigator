@@ -183,8 +183,10 @@ def test_api_workflow_proposal_approval_rollback_verification(client,monkeypatch
     assert board["proposals"][0]["status"] == "executed"
     metrics=board["metrics"]
     assert (metrics["error_rate_pct"],metrics["p95_latency_ms"]) == (metrics["baseline_error_rate_pct"],metrics["baseline_p95_latency_ms"])
-    assert decisions(board) == [("system","incident_seeded"),("mcp-agent","proposal_created"),("backend","agent_run_success"),
-                                ("human-reviewer","proposal_approved"),("mcp-agent","rollback_executed"),("backend","agent_run_success")]
+    # Each run is saved as "running" as soon as Cominty accepts it, then finalized.
+    assert decisions(board) == [("system","incident_seeded"),("backend","agent_run_running"),("mcp-agent","proposal_created"),
+                                ("backend","agent_run_success"),("human-reviewer","proposal_approved"),("backend","agent_run_running"),
+                                ("mcp-agent","rollback_executed"),("backend","agent_run_success")]
     assert [t["name"] for t in r.json()["trace"]] == ["get_rollback_proposals","execute_approved_rollback","verify_service_health"]
     assert calls == [("start",8),("send","thread-abc",8)]
 
@@ -268,23 +270,29 @@ def test_tool_errors_and_unfinished_calls_keep_their_status(client,monkeypatch):
         tool_event("execute_approved_rollback","running",correlation_id=4),
         tool_event("execute_approved_rollback","error",error="approval required",correlation_id=4),
         tool_event("verify_service_health","running",correlation_id=5),
+        tool_event("get_incident","success","resumed",correlation_id=6),  # its running phase was never seen
     ],message(MessageStatus.success,"done")))
     trace=client.post("/api/investigations",headers=TOKEN).json()["trace"]
     assert [(t["name"],t["status"],t["detail"]) for t in trace] == [
-        ("execute_approved_rollback","error","approval required"),("verify_service_health","incomplete","")]
+        ("execute_approved_rollback","error","approval required"),("verify_service_health","incomplete",""),
+        ("get_incident","success","resumed")]
+    assert trace[2]["started_at"] is None and trace[2]["finished_at"]
 
 
 def test_run_records_message_id_and_reported_cost(client,monkeypatch):
     install_fake(monkeypatch,FakeRun([tool_event("get_incident","running"),tool_event("get_incident","success","ok"),result_event()],
                                      message(MessageStatus.success,"done")))
     body=client.post("/api/investigations",headers=TOKEN).json()
-    latest=client.get("/api/dashboard").json()["latest_run"]
+    latest=store.latest_agent_run()
     # Amounts stay exact decimal strings; the SDK does not say which currency they are in.
     cost={"total":"0.0123","input_cost":"0.0090","output_cost":"0.0033","currency":None,
           "input_tokens":1200,"cached_tokens":0,"output_tokens":300,"failed":False}
     assert (body["message_id"],body["cost"]) == (MESSAGE_ID,cost)
     assert (latest["message_id"],latest["cost"]) == (MESSAGE_ID,cost)
     assert [t["kind"] for t in latest["trace"]] == ["tool"]
+    # Billing data stays off the unauthenticated dashboard; the admin-gated run response carries it.
+    public=client.get("/api/dashboard").json()["latest_run"]
+    assert public["message_id"] == MESSAGE_ID and "cost" not in public
 
 
 def test_client_has_an_explicit_timeout(client,monkeypatch):
@@ -311,7 +319,8 @@ def test_lost_stream_is_recorded_as_interrupted_and_never_retried(client,monkeyp
 def test_connection_lost_before_cominty_answers_is_interrupted(client,monkeypatch):
     calls=install_fake(monkeypatch,None,start_error=cominty_sdk.APIConnectionError("POST /chat timed out"))
     r=client.post("/api/investigations",headers=TOKEN)
-    assert r.status_code == 504
+    # No answer: Cominty may or may not have started the run, and there is no thread id to point at.
+    assert r.status_code == 504 and "may have started" in r.json()["detail"]
     latest=store.latest_agent_run()
     assert (latest["status"],latest["thread_id"],latest["message_id"]) == ("interrupted",None,None)
     assert [c[0] for c in calls].count("start") == 1
@@ -333,3 +342,100 @@ def test_server_shutdown_mid_stream_keeps_the_partial_reply(client,monkeypatch):
     assert r.status_code == 504
     latest=store.latest_agent_run()
     assert (latest["status"],latest["summary"],latest["message_id"]) == ("interrupted","Partial findings: timeout reduced to 100 ms",MESSAGE_ID)
+
+
+def test_new_investigation_after_a_rejection_that_stops_early_is_incomplete(client,monkeypatch):
+    install_runs(monkeypatch,ToolCallingRun(INVESTIGATE,"Proposed"),ToolCallingRun(FOLLOW_UP[:1],"Rejected, nothing done"))
+    client.post("/api/investigations",headers=TOKEN)
+    proposal=client.get("/api/dashboard").json()["proposals"][0]
+    client.post(f"/api/proposals/{proposal['id']}/decision",headers=TOKEN,json={"approve":False})
+    assert client.post("/api/investigations/thread-abc/continue",headers=TOKEN).json()["outcome"] == "rejected_no_action"
+    install_runs(monkeypatch,ToolCallingRun(INVESTIGATE[:2],"Continue?"),None)
+    assert client.post("/api/investigations",headers=TOKEN).json()["outcome"] == "incomplete"
+
+
+class ObservingRun(FakeRun):
+    """Records what the backend has persisted while the stream is still open."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.seen=None
+
+    def __aiter__(self):
+        inner=super().__aiter__()
+        async def gen():
+            async for event in inner:
+                self.seen=self.seen or store.latest_agent_run()
+                yield event
+        return gen()
+
+
+def test_run_is_saved_as_running_while_the_stream_is_open(client,monkeypatch):
+    run=ObservingRun([tool_event("get_incident","running")],message(MessageStatus.success,"done"))
+    install_fake(monkeypatch,run)
+    client.post("/api/investigations",headers=TOKEN)
+    assert (run.seen["status"],run.seen["thread_id"],run.seen["message_id"]) == ("running","thread-abc",MESSAGE_ID)
+    assert len([a for a in store.audit_log() if a["action"].startswith("agent_run_")]) == 2
+    assert store.latest_agent_run()["status"] == "success"  # the same row was finalized
+
+
+def test_cancelled_request_keeps_the_run_ids(client,monkeypatch):
+    import asyncio
+    install_fake(monkeypatch,FakeRun([tool_event("get_incident","running")],message(MessageStatus.success),
+                                     fail_with=asyncio.CancelledError()))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(api._run_agent(None))
+    latest=store.latest_agent_run()
+    assert (latest["status"],latest["thread_id"],latest["message_id"],latest["error"]) == ("interrupted","thread-abc",MESSAGE_ID,"CancelledError")
+    assert store.known_thread("thread-abc")
+
+
+def test_bookkeeping_failure_does_not_mask_the_cominty_error(client,monkeypatch):
+    import sqlite3
+    install_fake(monkeypatch,FakeRun([],message(MessageStatus.success),fail_with=cominty_sdk.APIConnectionError("lost")))
+    def locked(*args,**kwargs):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(store,"run_outcome",locked)
+    r=client.post("/api/investigations",headers=TOKEN)
+    assert r.status_code == 504 and "APIConnectionError" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("unfinished",[MessageStatus.running,MessageStatus.pending])
+def test_unfinished_final_message_is_interrupted_not_failed(client,monkeypatch,unfinished):
+    install_fake(monkeypatch,FakeRun([],message(unfinished,"half way")))
+    r=client.post("/api/investigations",headers=TOKEN)
+    assert r.status_code == 504
+    assert (store.latest_agent_run()["status"],store.latest_agent_run()["summary"]) == ("interrupted","half way")
+
+
+def test_unexpected_error_inside_start_is_interrupted_not_a_confirmed_failure(client,monkeypatch):
+    # e.g. the POST succeeded but the SDK could not parse the reply: Cominty may have started the run.
+    install_fake(monkeypatch,None,start_error=cominty_sdk.SDKError("no live assistant message"))
+    r=client.post("/api/investigations",headers=TOKEN)
+    assert r.status_code == 504
+    assert (store.latest_agent_run()["status"],store.latest_agent_run()["error"]) == ("interrupted","SDKError")
+
+
+def test_tool_event_the_sdk_cannot_validate_is_kept(client,monkeypatch):
+    unvalidated=sdk_event("tool_call","success",{"name":"get_incident","message":"ok"})  # no description
+    assert isinstance(unvalidated,events.UnknownEvent)
+    install_fake(monkeypatch,FakeRun([tool_event("get_incident","running"),unvalidated],message(MessageStatus.success,"done")))
+    trace=client.post("/api/investigations",headers=TOKEN).json()["trace"]
+    assert [(t["name"],t["status"],t["detail"]) for t in trace] == [("get_incident","success","ok")]
+
+
+def test_calls_of_different_tools_sharing_a_correlation_id_are_not_crossed(client,monkeypatch):
+    install_fake(monkeypatch,FakeRun([
+        tool_event("get_incident","running",correlation_id=1),tool_event("get_recent_logs","running",correlation_id=1),
+        tool_event("get_recent_logs","success","L",correlation_id=1),tool_event("get_incident","success","I",correlation_id=1),
+    ],message(MessageStatus.success,"done")))
+    trace=client.post("/api/investigations",headers=TOKEN).json()["trace"]
+    assert [(t["name"],t["detail"]) for t in trace] == [("get_incident","I"),("get_recent_logs","L")]
+
+
+def test_questions_in_a_partial_reply_mean_the_run_needs_input(client,monkeypatch):
+    partial=message(MessageStatus.running,"Which incident?",questions=[{"prompt":"Which incident?","options":["INC-1042"]}])
+    install_fake(monkeypatch,FakeRun([],message(MessageStatus.success),
+                                     fail_with=cominty_sdk.StreamInterrupted("server shut down",partial=partial)))
+    client.post("/api/investigations",headers=TOKEN)
+    latest=store.latest_agent_run()
+    assert (latest["status"],latest["outcome"],latest["questions"]) == ("interrupted","needs_input",partial.model_dump(mode="json")["questions"])

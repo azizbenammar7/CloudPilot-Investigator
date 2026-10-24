@@ -185,19 +185,25 @@ def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = "clie
 
 def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str = "",
                      trace: list | None = None, error: str | None = None, message_id: str | None = None,
-                     outcome: str | None = None, cost: dict | None = None, questions: list | None = None) -> dict:
-    """`status` is how the Cominty run ended (success, failed, interrupted); `outcome` is what the sandbox
-    state shows afterwards (see run_outcome). They are recorded separately so neither stands in for the other."""
+                     outcome: str | None = None, cost: dict | None = None, questions: list | None = None,
+                     run_id: int | None = None) -> dict:
+    """`status` is how the Cominty run ended (running, success, failed, interrupted); `outcome` is what the sandbox
+    state shows afterwards (see run_outcome). They are recorded separately so neither stands in for the other.
+    With `run_id`, the row saved as "running" when Cominty accepted the message is finalized in place."""
     initialize()
+    values = (thread_id, kind, status, summary, json.dumps(trace or []), error, message_id, outcome,
+              None if cost is None else json.dumps(cost), json.dumps(questions or []))
     with conn(write=True) as db:
-        cur = db.execute(
-            "INSERT INTO agent_runs (thread_id,kind,status,summary,trace,error,created_at,message_id,outcome,cost,questions)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (thread_id, kind, status, summary, json.dumps(trace or []), error, now(), message_id, outcome,
-             None if cost is None else json.dumps(cost), json.dumps(questions or [])))
+        if run_id is None:
+            run_id = db.execute(
+                "INSERT INTO agent_runs (thread_id,kind,status,summary,trace,error,message_id,outcome,cost,questions,created_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)", values + (now(),)).lastrowid
+        else:
+            db.execute("UPDATE agent_runs SET thread_id=?,kind=?,status=?,summary=?,trace=?,error=?,message_id=?,outcome=?,"
+                       "cost=?,questions=? WHERE id=?", values + (run_id,))
         _audit(db, "backend", f"agent_run_{status}",
                f"{kind} thread={thread_id or '-'} message={message_id or '-'} outcome={outcome or '-'}")
-        return {"id": cur.lastrowid}
+        return {"id": run_id}
 
 
 def _run_row(row) -> dict | None:
@@ -218,11 +224,14 @@ def known_thread(thread_id: str) -> bool:
     return _one("SELECT 1 AS ok FROM agent_runs WHERE thread_id=? LIMIT 1", (thread_id,)) is not None
 
 
-def run_outcome(asked_questions: bool, incident_id: str = "INC-1042") -> str:
-    """What the sandbox shows after an agent run, independent of the agent's text and of Cominty's status:
-    rollback_executed  an executed proposal, its release active, service healthy at or under baseline, incident resolved
-    proposal_pending   a proposal created through MCP awaits a human decision
-    rejected_no_action proposals were rejected and nothing was rolled back
+def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str = "INC-1042") -> str:
+    """What the sandbox shows after an agent run that started at `since`, independent of the agent's text and of
+    Cominty's status. Only changes made during the run are credited to it:
+    rollback_executed  a proposal executed during the run, its release active, service healthy at or under baseline,
+                       incident resolved
+    proposal_pending   a proposal created through MCP during the run awaits a human decision
+    rejected_no_action (continuation only) the latest human decision was a rejection, no agent proposal is still
+                       pending, and nothing was approved or rolled back
     needs_input        none of the above, and the agent ended its turn with clarifying questions
     incomplete         none of the above (e.g. the step cap ended the run, or an approved rollback was not executed)"""
     initialize()
@@ -231,16 +240,18 @@ def run_outcome(asked_questions: bool, incident_id: str = "INC-1042") -> str:
         if not incident:
             return "incomplete"
         service = db.execute("SELECT * FROM service WHERE id=?", (incident["service_id"],)).fetchone()
-        proposals = db.execute("SELECT status,target_release,created_by FROM proposals WHERE incident_id=?",
-                               (incident_id,)).fetchall()
-    statuses = {p["status"] for p in proposals}
-    executed = [p["target_release"] for p in proposals if p["status"] == "executed"]
+        proposals = [dict(p) for p in db.execute(
+            "SELECT status,target_release,created_by,created_at,updated_at FROM proposals WHERE incident_id=? "
+            "ORDER BY updated_at DESC", (incident_id,))]
+    executed = [p["target_release"] for p in proposals if p["status"] == "executed" and p["updated_at"] >= since]
     if (executed and service["release"] in executed and service["status"] == "healthy" and incident["status"] == "resolved"
             and service["error_rate"] <= BASELINE["error_rate_pct"] and service["p95_ms"] <= BASELINE["p95_latency_ms"]):
         return "rollback_executed"
-    if any(p["status"] == "pending" and p["created_by"] == "mcp-agent" for p in proposals):
+    agent_pending = [p for p in proposals if p["status"] == "pending" and p["created_by"] == "mcp-agent"]
+    if any(p["created_at"] >= since for p in agent_pending):
         return "proposal_pending"
-    if "rejected" in statuses and not statuses & {"approved", "executed"}:
+    decided = [p["status"] for p in proposals if p["status"] != "pending"]
+    if kind == "continue" and decided[:1] == ["rejected"] and not agent_pending and not {"approved", "executed"} & set(decided):
         return "rejected_no_action"
     return "needs_input" if asked_questions else "incomplete"
 

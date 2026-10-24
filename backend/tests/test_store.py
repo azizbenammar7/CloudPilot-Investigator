@@ -171,38 +171,59 @@ def test_initialize_adds_agent_run_columns_without_rewriting_rows(tmp_path,monke
 
 
 def test_run_outcome_comes_from_sandbox_state_not_agent_text():
-    assert store.run_outcome(asked_questions=False) == "incomplete"
-    assert store.run_outcome(asked_questions=True) == "needs_input"
+    since = store.now()
+    assert store.run_outcome("investigate", since, asked_questions=False) == "incomplete"
+    assert store.run_outcome("investigate", since, asked_questions=True) == "needs_input"
     p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
-    assert store.run_outcome(asked_questions=False) == "proposal_pending"
+    assert store.run_outcome("investigate", since, asked_questions=False) == "proposal_pending"
     store.decide_proposal(p["id"],True)
-    assert store.run_outcome(asked_questions=False) == "incomplete"  # approved, not executed yet
+    since = store.now()
+    assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"  # approved, not executed yet
     store.execute_approved_rollback(p["id"])
-    assert store.run_outcome(asked_questions=False) == "rollback_executed"
+    assert store.run_outcome("continue", since, asked_questions=False) == "rollback_executed"
+
+
+def _executed_rollback() -> str:
+    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    store.decide_proposal(p["id"],True)
+    since = store.now()
+    store.execute_approved_rollback(p["id"])
+    return since
 
 
 @pytest.mark.parametrize("tampered", ["status='degraded'", "error_rate=12.0", "p95_ms=4800", "release='v2.4.1'"])
 def test_executed_rollback_without_recovered_service_is_not_recovery(tampered):
-    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
-    store.decide_proposal(p["id"],True)
-    store.execute_approved_rollback(p["id"])
+    since = _executed_rollback()
     with store.conn(write=True) as db:
         db.execute(f"UPDATE service SET {tampered}")
-    assert store.run_outcome(asked_questions=False) == "incomplete"
+    assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"
 
 
 def test_executed_rollback_with_open_incident_is_not_recovery():
-    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
-    store.decide_proposal(p["id"],True)
-    store.execute_approved_rollback(p["id"])
+    since = _executed_rollback()
     with store.conn(write=True) as db:
         db.execute("UPDATE incidents SET status='open'")
-    assert store.run_outcome(asked_questions=False) == "incomplete"
+    assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"
 
 
-def test_rejection_is_no_action_and_only_agent_proposals_count():
+def test_state_from_before_the_run_is_not_credited_to_it():
+    p = store.propose_rollback("INC-1042","v2.4.0","earlier run")
+    later = store.now()
+    assert store.run_outcome("investigate", later, asked_questions=False) == "incomplete"
+    store.decide_proposal(p["id"],True)
+    store.execute_approved_rollback(p["id"])
+    later = store.now()
+    assert store.run_outcome("continue", later, asked_questions=False) == "incomplete"
+
+
+def test_rejection_is_no_action_only_for_the_continuation_that_follows_it():
+    since = store.now()
     p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
     store.decide_proposal(p["id"],False)
-    assert store.run_outcome(asked_questions=False) == "rejected_no_action"
+    assert store.run_outcome("continue", since, asked_questions=False) == "rejected_no_action"
+    # A later investigation that stops early is not "no action needed".
+    assert store.run_outcome("investigate", since, asked_questions=False) == "incomplete"
+    assert store.run_outcome("investigate", since, asked_questions=True) == "needs_input"
+    # Proposals made outside MCP never count as the agent's.
     store.propose_rollback("INC-1042","v2.4.0","ui check",actor="local-test")
-    assert store.run_outcome(asked_questions=False) == "rejected_no_action"
+    assert store.run_outcome("continue", since, asked_questions=False) == "rejected_no_action"
