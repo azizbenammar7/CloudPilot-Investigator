@@ -87,6 +87,10 @@ def initialize():
             db.execute("ALTER TABLE logs ADD COLUMN at TEXT")
         if "detected_at" not in {r["name"] for r in db.execute("PRAGMA table_info(incidents)")}:
             db.execute("ALTER TABLE incidents ADD COLUMN detected_at TEXT")
+        run_columns = {r["name"] for r in db.execute("PRAGMA table_info(agent_runs)")}
+        for column in ("message_id", "outcome", "cost", "questions"):  # cost and questions hold JSON
+            if column not in run_columns:
+                db.execute(f"ALTER TABLE agent_runs ADD COLUMN {column} TEXT")
         existing = db.execute("SELECT count(*) FROM service").fetchone()[0]
         if not existing:
             _seed(db)
@@ -180,13 +184,19 @@ def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = "clie
 
 
 def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str = "",
-                     trace: list | None = None, error: str | None = None) -> dict:
+                     trace: list | None = None, error: str | None = None, message_id: str | None = None,
+                     outcome: str | None = None, cost: dict | None = None, questions: list | None = None) -> dict:
+    """`status` is how the Cominty run ended (success, failed, interrupted); `outcome` is what the sandbox
+    state shows afterwards (see run_outcome). They are recorded separately so neither stands in for the other."""
     initialize()
     with conn(write=True) as db:
         cur = db.execute(
-            "INSERT INTO agent_runs (thread_id,kind,status,summary,trace,error,created_at) VALUES (?,?,?,?,?,?,?)",
-            (thread_id, kind, status, summary, json.dumps(trace or []), error, now()))
-        _audit(db, "backend", f"agent_run_{status}", f"{kind} thread={thread_id or '-'}")
+            "INSERT INTO agent_runs (thread_id,kind,status,summary,trace,error,created_at,message_id,outcome,cost,questions)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (thread_id, kind, status, summary, json.dumps(trace or []), error, now(), message_id, outcome,
+             None if cost is None else json.dumps(cost), json.dumps(questions or [])))
+        _audit(db, "backend", f"agent_run_{status}",
+               f"{kind} thread={thread_id or '-'} message={message_id or '-'} outcome={outcome or '-'}")
         return {"id": cur.lastrowid}
 
 
@@ -195,6 +205,8 @@ def _run_row(row) -> dict | None:
         return None
     run = dict(row)
     run["trace"] = json.loads(run["trace"])
+    for column in ("cost", "questions"):  # NULL for rows recorded before these columns existed
+        run[column] = None if run[column] is None else json.loads(run[column])
     return run
 
 
@@ -204,6 +216,33 @@ def latest_agent_run() -> dict | None:
 
 def known_thread(thread_id: str) -> bool:
     return _one("SELECT 1 AS ok FROM agent_runs WHERE thread_id=? LIMIT 1", (thread_id,)) is not None
+
+
+def run_outcome(asked_questions: bool, incident_id: str = "INC-1042") -> str:
+    """What the sandbox shows after an agent run, independent of the agent's text and of Cominty's status:
+    rollback_executed  an executed proposal, its release active, service healthy at or under baseline, incident resolved
+    proposal_pending   a proposal created through MCP awaits a human decision
+    rejected_no_action proposals were rejected and nothing was rolled back
+    needs_input        none of the above, and the agent ended its turn with clarifying questions
+    incomplete         none of the above (e.g. the step cap ended the run, or an approved rollback was not executed)"""
+    initialize()
+    with conn() as db:
+        incident = db.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
+        if not incident:
+            return "incomplete"
+        service = db.execute("SELECT * FROM service WHERE id=?", (incident["service_id"],)).fetchone()
+        proposals = db.execute("SELECT status,target_release,created_by FROM proposals WHERE incident_id=?",
+                               (incident_id,)).fetchall()
+    statuses = {p["status"] for p in proposals}
+    executed = [p["target_release"] for p in proposals if p["status"] == "executed"]
+    if (executed and service["release"] in executed and service["status"] == "healthy" and incident["status"] == "resolved"
+            and service["error_rate"] <= BASELINE["error_rate_pct"] and service["p95_ms"] <= BASELINE["p95_latency_ms"]):
+        return "rollback_executed"
+    if any(p["status"] == "pending" and p["created_by"] == "mcp-agent" for p in proposals):
+        return "proposal_pending"
+    if "rejected" in statuses and not statuses & {"approved", "executed"}:
+        return "rejected_no_action"
+    return "needs_input" if asked_questions else "incomplete"
 
 
 def propose_rollback(incident_id: str, target_release: str, reason: str, actor: str = "mcp-agent") -> dict:
