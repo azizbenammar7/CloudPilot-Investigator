@@ -176,11 +176,13 @@ def test_run_outcome_comes_from_sandbox_state_not_agent_text():
     assert store.run_outcome("investigate", since, asked_questions=True) == "needs_input"
     p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
     assert store.run_outcome("investigate", since, asked_questions=False) == "proposal_pending"
+    assert store.run_outcome("investigate", since, asked_questions=True) == "proposal_pending"
     store.decide_proposal(p["id"],True)
     since = store.now()
     assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"  # approved, not executed yet
     store.execute_approved_rollback(p["id"])
     assert store.run_outcome("continue", since, asked_questions=False) == "rollback_executed"
+    assert store.run_outcome("continue", since, asked_questions=True) == "rollback_executed"
 
 
 def _executed_rollback() -> str:
@@ -217,13 +219,22 @@ def test_state_from_before_the_run_is_not_credited_to_it():
 
 
 def test_rejection_is_no_action_only_for_the_continuation_that_follows_it():
-    since = store.now()
     p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    store.record_agent_run("thread-1","investigate","success",outcome="proposal_pending")
     store.decide_proposal(p["id"],False)
-    assert store.run_outcome("continue", since, asked_questions=False) == "rejected_no_action"
+    rejection = store.rejection_to_handle("thread-1")
+    assert rejection == p["id"]
+    since = store.now()
+    assert store.run_outcome("continue", since, asked_questions=False,
+                             rejected_proposal_id=rejection) == "rejected_no_action"
+    assert store.run_outcome("continue", since, asked_questions=True,
+                             rejected_proposal_id=rejection) == "needs_input"
     # A later investigation that stops early is not "no action needed".
     assert store.run_outcome("investigate", since, asked_questions=False) == "incomplete"
     assert store.run_outcome("investigate", since, asked_questions=True) == "needs_input"
     # Proposals made outside MCP never count as the agent's.
     store.propose_rollback("INC-1042","v2.4.0","ui check",actor="local-test")
-    assert store.run_outcome("continue", since, asked_questions=False) == "rejected_no_action"
+    assert store.run_outcome("continue", since, asked_questions=False,
+                             rejected_proposal_id=rejection) == "rejected_no_action"
+    store.record_agent_run("thread-1","continue","success",outcome="rejected_no_action")
+    assert store.rejection_to_handle("thread-1") is None

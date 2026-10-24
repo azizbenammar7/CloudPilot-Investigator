@@ -224,15 +224,34 @@ def known_thread(thread_id: str) -> bool:
     return _one("SELECT 1 AS ok FROM agent_runs WHERE thread_id=? LIMIT 1", (thread_id,)) is not None
 
 
-def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str = "INC-1042") -> str:
+def rejection_to_handle(thread_id: str, incident_id: str = "INC-1042") -> str | None:
+    """Identify a human rejection made since this thread's previous run began.
+
+    Called before saving the next run. Once that continuation is saved, the same decision cannot be
+    credited to another continuation on the thread. The single-incident demo has no proposal/thread foreign key.
+    """
+    initialize()
+    with conn() as db:
+        previous = db.execute("SELECT created_at FROM agent_runs WHERE thread_id=? ORDER BY id DESC LIMIT 1",
+                              (thread_id,)).fetchone()
+        if not previous:
+            return None
+        rejected = db.execute(
+            "SELECT id FROM proposals WHERE incident_id=? AND created_by='mcp-agent' AND status='rejected' "
+            "AND updated_at > ? ORDER BY updated_at DESC LIMIT 1", (incident_id, previous["created_at"])).fetchone()
+        return rejected["id"] if rejected else None
+
+
+def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str = "INC-1042",
+                rejected_proposal_id: str | None = None) -> str:
     """What the sandbox shows after an agent run that started at `since`, independent of the agent's text and of
     Cominty's status. Only changes made during the run are credited to it:
     rollback_executed  a proposal executed during the run, its release active, service healthy at or under baseline,
                        incident resolved
     proposal_pending   a proposal created through MCP during the run awaits a human decision
-    rejected_no_action (continuation only) the latest human decision was a rejection, no agent proposal is still
-                       pending, and nothing was approved or rolled back
     needs_input        none of the above, and the agent ended its turn with clarifying questions
+    rejected_no_action (continuation only) a rejection was waiting when this run began, no agent proposal is still
+                       pending, and nothing was approved or rolled back
     incomplete         none of the above (e.g. the step cap ended the run, or an approved rollback was not executed)"""
     initialize()
     with conn() as db:
@@ -241,7 +260,7 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
             return "incomplete"
         service = db.execute("SELECT * FROM service WHERE id=?", (incident["service_id"],)).fetchone()
         proposals = [dict(p) for p in db.execute(
-            "SELECT status,target_release,created_by,created_at,updated_at FROM proposals WHERE incident_id=? "
+            "SELECT id,status,target_release,created_by,created_at,updated_at FROM proposals WHERE incident_id=? "
             "ORDER BY updated_at DESC", (incident_id,))]
     executed = [p["target_release"] for p in proposals if p["status"] == "executed" and p["updated_at"] >= since]
     if (executed and service["release"] in executed and service["status"] == "healthy" and incident["status"] == "resolved"
@@ -250,10 +269,13 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
     agent_pending = [p for p in proposals if p["status"] == "pending" and p["created_by"] == "mcp-agent"]
     if any(p["created_at"] >= since for p in agent_pending):
         return "proposal_pending"
+    if asked_questions:
+        return "needs_input"
     decided = [p["status"] for p in proposals if p["status"] != "pending"]
-    if kind == "continue" and decided[:1] == ["rejected"] and not agent_pending and not {"approved", "executed"} & set(decided):
+    if (kind == "continue" and rejected_proposal_id and any(p["id"] == rejected_proposal_id and p["status"] == "rejected"
+           for p in proposals) and not agent_pending and not {"approved", "executed"} & set(decided)):
         return "rejected_no_action"
-    return "needs_input" if asked_questions else "incomplete"
+    return "incomplete"
 
 
 def propose_rollback(incident_id: str, target_release: str, reason: str, actor: str = "mcp-agent") -> dict:

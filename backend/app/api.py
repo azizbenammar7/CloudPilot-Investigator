@@ -173,6 +173,7 @@ async def _run_agent(thread_id: str | None):
     except ValueError as exc:  # raised locally for a malformed user id; never reaches Cominty
         raise HTTPException(503,"COMINTY_USER_ID is not a valid Cominty user id") from exc
     trace = _Trace(events)
+    rejected_proposal_id = store.rejection_to_handle(thread_id) if thread_id else None
     since = store.now()
     run_thread, message_id, run_id, cost = thread_id, None, None, None
     try:
@@ -218,7 +219,8 @@ async def _run_agent(thread_id: str | None):
                                  "check the thread before starting another run.") from exc
     status = message.status.value if isinstance(message.status, MessageStatus) else str(message.status)
     questions = [q.model_dump(mode="json") for q in message.questions or []]
-    outcome = store.run_outcome(kind, since, asked_questions=bool(questions))
+    outcome = store.run_outcome(kind, since, asked_questions=bool(questions),
+                                rejected_proposal_id=rejected_proposal_id if status == MessageStatus.success.value else None)
     record = dict(summary=message.content, trace=trace.close(), message_id=message_id, outcome=outcome, cost=cost,
                   questions=questions)
     if status in (MessageStatus.pending.value, MessageStatus.running.value):

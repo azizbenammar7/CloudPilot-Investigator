@@ -206,6 +206,31 @@ def test_api_workflow_rejection_changes_nothing(client,monkeypatch):
     assert "approval required" in attempt["detail"]
 
 
+def test_later_continuation_after_rejection_with_questions_needs_input(client,monkeypatch):
+    install_runs(monkeypatch,ToolCallingRun(INVESTIGATE,"Proposed rollback"),ToolCallingRun(FOLLOW_UP[:1],"Rejected"))
+    client.post("/api/investigations",headers=TOKEN)
+    proposal=store.get_proposals()[0]
+    client.post(f"/api/proposals/{proposal['id']}/decision",headers=TOKEN,json={"approve":False})
+    assert client.post("/api/investigations/thread-abc/continue",headers=TOKEN).json()["outcome"] == "rejected_no_action"
+
+    questions=[{"prompt":"What should I investigate next?","options":[]}]
+    install_fake(monkeypatch,FakeRun([],message(MessageStatus.success,"Need direction",questions=questions)))
+    later=client.post("/api/investigations/thread-abc/continue",headers=TOKEN)
+    assert (later.status_code,later.json()["outcome"],later.json()["questions"]) == (200,"needs_input",questions)
+
+
+def test_later_continuation_after_rejection_without_new_decision_is_incomplete(client,monkeypatch):
+    install_runs(monkeypatch,ToolCallingRun(INVESTIGATE,"Proposed rollback"),ToolCallingRun(FOLLOW_UP[:1],"Rejected"))
+    client.post("/api/investigations",headers=TOKEN)
+    proposal=store.get_proposals()[0]
+    client.post(f"/api/proposals/{proposal['id']}/decision",headers=TOKEN,json={"approve":False})
+    assert client.post("/api/investigations/thread-abc/continue",headers=TOKEN).json()["outcome"] == "rejected_no_action"
+
+    install_fake(monkeypatch,FakeRun([],message(MessageStatus.success,"No new decision")))
+    later=client.post("/api/investigations/thread-abc/continue",headers=TOKEN)
+    assert (later.status_code,later.json()["outcome"]) == (200,"incomplete")
+
+
 def test_recovery_is_not_claimed_without_an_executed_rollback(client,monkeypatch):
     # The agent stops after reading proposals (step cap) but its text claims recovery.
     install_runs(monkeypatch,ToolCallingRun(INVESTIGATE,"Proposed"),ToolCallingRun(FOLLOW_UP[:1],"Rolled back, service recovered"))
