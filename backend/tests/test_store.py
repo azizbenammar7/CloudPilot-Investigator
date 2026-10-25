@@ -143,3 +143,98 @@ def test_initialize_migrates_existing_database_without_rewriting_rows(tmp_path,m
     assert store.get_incident()["started_at"] == "2026-10-23T13:36:45+00:00"
     assert store.get_incident()["detected_at"] is None
     assert store.audit_log()[-1]["detail"] == "legacy"
+
+
+def test_initialize_adds_agent_run_columns_without_rewriting_rows(tmp_path,monkeypatch):
+    import sqlite3
+    legacy = tmp_path/"legacy_runs.sqlite"
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH",str(legacy))
+    db = sqlite3.connect(legacy)
+    db.executescript("""
+    CREATE TABLE agent_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT, kind TEXT NOT NULL,
+      status TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', trace TEXT NOT NULL DEFAULT '[]',
+      error TEXT, created_at TEXT NOT NULL);
+    INSERT INTO agent_runs (thread_id,kind,status,summary,trace,created_at)
+      VALUES ('thread-old','investigate','success','legacy run','[{"kind":"tool","name":"get_incident"}]','2026-10-23T16:35:00+00:00');
+    """)
+    db.commit()
+    db.close()
+    store.initialize()
+    run = store.latest_agent_run()
+    assert (run["thread_id"], run["summary"], run["trace"]) == ("thread-old", "legacy run", [{"kind":"tool","name":"get_incident"}])
+    # Rows that predate the columns keep NULL rather than invented values.
+    assert (run["message_id"], run["outcome"], run["cost"], run["questions"]) == (None, None, None, None)
+    store.record_agent_run("thread-new","investigate","success",message_id="m-1",outcome="incomplete",
+                           cost={"total":"0.01"},questions=[{"prompt":"?","options":[]}])
+    run = store.latest_agent_run()
+    assert (run["message_id"], run["outcome"], run["cost"], run["questions"]) == ("m-1","incomplete",{"total":"0.01"},[{"prompt":"?","options":[]}])
+
+
+def test_run_outcome_comes_from_sandbox_state_not_agent_text():
+    since = store.now()
+    assert store.run_outcome("investigate", since, asked_questions=False) == "incomplete"
+    assert store.run_outcome("investigate", since, asked_questions=True) == "needs_input"
+    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    assert store.run_outcome("investigate", since, asked_questions=False) == "proposal_pending"
+    assert store.run_outcome("investigate", since, asked_questions=True) == "proposal_pending"
+    store.decide_proposal(p["id"],True)
+    since = store.now()
+    assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"  # approved, not executed yet
+    store.execute_approved_rollback(p["id"])
+    assert store.run_outcome("continue", since, asked_questions=False) == "rollback_executed"
+    assert store.run_outcome("continue", since, asked_questions=True) == "rollback_executed"
+
+
+def _executed_rollback() -> str:
+    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    store.decide_proposal(p["id"],True)
+    since = store.now()
+    store.execute_approved_rollback(p["id"])
+    return since
+
+
+@pytest.mark.parametrize("tampered", ["status='degraded'", "error_rate=12.0", "p95_ms=4800", "release='v2.4.1'"])
+def test_executed_rollback_without_recovered_service_is_not_recovery(tampered):
+    since = _executed_rollback()
+    with store.conn(write=True) as db:
+        db.execute(f"UPDATE service SET {tampered}")
+    assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"
+
+
+def test_executed_rollback_with_open_incident_is_not_recovery():
+    since = _executed_rollback()
+    with store.conn(write=True) as db:
+        db.execute("UPDATE incidents SET status='open'")
+    assert store.run_outcome("continue", since, asked_questions=False) == "incomplete"
+
+
+def test_state_from_before_the_run_is_not_credited_to_it():
+    p = store.propose_rollback("INC-1042","v2.4.0","earlier run")
+    later = store.now()
+    assert store.run_outcome("investigate", later, asked_questions=False) == "incomplete"
+    store.decide_proposal(p["id"],True)
+    store.execute_approved_rollback(p["id"])
+    later = store.now()
+    assert store.run_outcome("continue", later, asked_questions=False) == "incomplete"
+
+
+def test_rejection_is_no_action_only_for_the_continuation_that_follows_it():
+    p = store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    store.record_agent_run("thread-1","investigate","success",outcome="proposal_pending")
+    store.decide_proposal(p["id"],False)
+    rejection = store.rejection_to_handle("thread-1")
+    assert rejection == p["id"]
+    since = store.now()
+    assert store.run_outcome("continue", since, asked_questions=False,
+                             rejected_proposal_id=rejection) == "rejected_no_action"
+    assert store.run_outcome("continue", since, asked_questions=True,
+                             rejected_proposal_id=rejection) == "needs_input"
+    # A later investigation that stops early is not "no action needed".
+    assert store.run_outcome("investigate", since, asked_questions=False) == "incomplete"
+    assert store.run_outcome("investigate", since, asked_questions=True) == "needs_input"
+    # Proposals made outside MCP never count as the agent's.
+    store.propose_rollback("INC-1042","v2.4.0","ui check",actor="local-test")
+    assert store.run_outcome("continue", since, asked_questions=False,
+                             rejected_proposal_id=rejection) == "rejected_no_action"
+    store.record_agent_run("thread-1","continue","success",outcome="rejected_no_action")
+    assert store.rejection_to_handle("thread-1") is None
