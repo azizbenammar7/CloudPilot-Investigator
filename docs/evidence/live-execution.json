@@ -1,0 +1,365 @@
+{
+  "schema_version": 1,
+  "scope": "Real Cominty Managed Agent and OAuth-protected MCP calls acting on simulated SQLite infrastructure; no production cloud rollback",
+  "source": {
+    "backup_method": "SQLite backup API",
+    "snapshot_sha256": "2729a3991604421474d8e8b80f89c16a3dfabcb38c1e619f3390f90edac5be54",
+    "integrity_check": "ok",
+    "table_counts": {
+      "incidents": 1,
+      "service": 1,
+      "deployments": 2,
+      "logs": 6,
+      "proposals": 1,
+      "agent_runs": 2,
+      "audit": 17
+    },
+    "private_snapshot_not_in_repository": true
+  },
+  "verified_sandbox_state": {
+    "incident": {
+      "id": "INC-1042",
+      "service_id": "checkout-api",
+      "status": "resolved",
+      "started_at": "2026-10-23T17:04:40.880Z",
+      "detected_at": "2026-10-23T17:10:16.080Z"
+    },
+    "service": {
+      "id": "checkout-api",
+      "release": "v2.4.0",
+      "status": "healthy",
+      "error_rate": 0.3,
+      "p95_ms": 720
+    },
+    "proposal": {
+      "id": "prop-a3349bb80a",
+      "incident_id": "INC-1042",
+      "target_release": "v2.4.0",
+      "reason": "Checkout failures began 17:04:40Z, ~13 min after v2.4.1 deployed at 17:04:16Z. v2.4.1 changed the payment gateway timeout from 3000 ms to 100 ms (is_stable=0). Logs show PaymentClient attempts 1-3 timing out after 100 ms, then POST /checkout returning 504 after 4800 ms. Metrics: error rate 38% vs 0.3% baseline; p95 latency 4800 ms vs 720 ms baseline. v2.4.0 (deployed 2026-10-22T17:19:16Z, is_stable=1, timeout 3000 ms) is the last verified stable release. Logs at 17:11:16Z report DB pool and CPU normal, pointing away from infrastructure saturation.",
+      "status": "executed",
+      "created_at": "2026-10-25T15:42:50.844405+00:00",
+      "updated_at": "2026-10-25T15:57:38.790065+00:00",
+      "created_by": "mcp-agent"
+    },
+    "deployments": [
+      {
+        "service_id": "checkout-api",
+        "version": "v2.4.0",
+        "deployed_at": "2026-10-22T17:19:16.080Z",
+        "change_description": "Payment gateway timeout 3000 ms",
+        "is_stable": 1
+      },
+      {
+        "service_id": "checkout-api",
+        "version": "v2.4.1",
+        "deployed_at": "2026-10-23T17:04:16.080Z",
+        "change_description": "Reduce payment gateway timeout to 100 ms",
+        "is_stable": 0
+      }
+    ],
+    "logs": [
+      {
+        "severity": "warning",
+        "message": "PaymentClient attempt 1/3 timed out after 100 ms; retrying in 1500 ms",
+        "at": "2026-10-23T17:04:36.180Z"
+      },
+      {
+        "severity": "warning",
+        "message": "PaymentClient attempt 2/3 timed out after 100 ms; retrying in 3000 ms",
+        "at": "2026-10-23T17:04:37.780Z"
+      },
+      {
+        "severity": "error",
+        "message": "PaymentGatewayTimeout attempt 3/3 timed out after 100 ms; POST /checkout -> 504 after 4800 ms",
+        "at": "2026-10-23T17:04:40.880Z"
+      },
+      {
+        "severity": "info",
+        "message": "Payment provider authorization latency, last 24 h (unchanged): 59% under 100 ms, 41% at 420-700 ms on slow issuer routes",
+        "at": "2026-10-23T17:07:16.080Z"
+      },
+      {
+        "severity": "warning",
+        "message": "Checkout error rate 38% and p95 latency 4800 ms over the last 5 minutes (previous 24 h baseline: 0.3%, 720 ms)",
+        "at": "2026-10-23T17:09:16.080Z"
+      },
+      {
+        "severity": "info",
+        "message": "Database connection pool and CPU utilization within normal ranges",
+        "at": "2026-10-23T17:11:16.080Z"
+      }
+    ],
+    "agent_runs": [
+      {
+        "id": 1,
+        "thread_id": "26069855-0817-4ca1-8eda-600ab4998008",
+        "message_id": "3998223e-bf5a-4eb0-8a98-cf3222ecc650",
+        "kind": "investigate",
+        "status": "success",
+        "outcome": "proposal_pending",
+        "error": null,
+        "created_at": "2026-10-25T15:42:37.150114+00:00",
+        "cost": {
+          "total": "0.005609720",
+          "input_cost": "0.003666020",
+          "output_cost": "0.0019437",
+          "currency": null,
+          "input_tokens": 63864,
+          "cached_tokens": 38097,
+          "output_tokens": 3865,
+          "failed": false
+        },
+        "trace": [
+          {
+            "kind": "thinking_step",
+            "description": "Reasoning",
+            "status": "success",
+            "started_at": "2026-10-25T15:41:47.475438+00:00",
+            "finished_at": "2026-10-25T15:41:51.950665+00:00"
+          },
+          {
+            "kind": "tool",
+            "name": "subagent",
+            "description": "Investigate INC-1042 and assess checkout-api rollback need",
+            "status": "success",
+            "started_at": "2026-10-25T15:41:53.662057+00:00",
+            "finished_at": "2026-10-25T15:42:04.983757+00:00"
+          },
+          {
+            "kind": "thinking_step",
+            "description": "Reasoning",
+            "status": "success",
+            "started_at": "2026-10-25T15:42:04.989594+00:00",
+            "finished_at": "2026-10-25T15:42:09.758590+00:00"
+          }
+        ],
+        "summary": "## INC-1042: checkout-api investigation\n\n**Incident**\n- **Service:** checkout-api\n- **Incident ID:** INC-1042, \"Checkout failures after release\"\n- **Status:** Open\n- **Started:** 2026-10-23 17:04:40 UTC; detected 17:10:16 UTC (about 5.5 min later)\n- **User impact:** Checkout requests fail. `POST /checkout` returns 504 after 4800 ms. Error rate is 38% against a 0.3% baseline. The tools do not report affected user counts.\n\n**Evidence**\n- **Metrics:** status \"degraded\"; error rate 38.0% (baseline 0.3%); p95 latency 4800 ms (baseline 720 ms).\n- **Logs:**\n  - 17:04:36: PaymentClient attempt 1/3 timed out after 100 ms.\n  - 17:04:37: attempt 2/3 timed out after 100 ms.\n  - 17:04:40: attempt 3/3 timed out after 100 ms; `POST /checkout` returned 504 after 4800 ms.\n  - 17:09:16: warning, error rate 38% and p95 4800 ms over the last 5 minutes.\n  - 17:11:16: DB connection pool and CPU within normal ranges.\n  - 17:07:16: payment provider authorization latency unchanged over 24 h (59% under 100 ms; 41% at 420–700 ms on slow issuer routes).\n- **Deployments:**\n  - **v2.4.1** deployed 2026-10-23 17:04:16 UTC: \"Reduce payment gateway timeout to 100 ms\". Not marked stable.\n  - **v2.4.0** deployed 2026-10-22 17:19:16 UTC: \"Payment gateway timeout 3000 ms\". Marked stable.\n\n**Root Cause**\n- **Most likely:** v2.4.1 reduced the payment gateway timeout from 3000 ms to 100 ms. The deploy happened 20 seconds before the first timeout and 4 seconds before the incident start. Payment calls to slow issuer routes (420–700 ms) now exceed the limit, which is consistent with the 38% error rate.\n- **Confirmed:** the deployment sequence, the timeout log entries, and the error and latency metrics.\n- **Hypothesis:** that the timeout change is the cause. The tools did not return a code diff or payment provider status to confirm it directly. The 41% slow-route figure is a 24-hour distribution, not a measure of failing requests.\n\n**Recommended Action**\n- **Proposed (not executed):** rollback to **v2.4.0**, the last stable release.\n- **Proposal ID:** `prop-a3349bb80a`, status pending.\n- **Expected outcome:** restores the 3000 ms payment timeout and should reduce the error rate and latency toward baseline. Impact is limited to reverting the release; the investigation did not check for other changes in v2.4.1.\n\n**Human Approval**\n- **Pending.** The proposal was created with status \"pending\". The `get_rollback_proposals` check returned no output, so I could not confirm its status through that tool.\n\n**Recovery Verification**\n- **Not executed.** No rollback was run and `verify_service_health` was not called.\n\n**Final Status**\n- **Awaiting human approval.** The rollback proposal `prop-a3349bb80a` is pending. No rollback has been executed. Please review and approve the proposal to proceed. Note that the proposal status should be confirmed in the CloudPilot dashboard, since the status tool did not return data.",
+        "summary_source": "Unedited Cominty agent text; interpret against verified SQLite and audit state"
+      },
+      {
+        "id": 2,
+        "thread_id": "26069855-0817-4ca1-8eda-600ab4998008",
+        "message_id": "835b61b4-1eeb-4cac-b210-e12d2c737389",
+        "kind": "continue",
+        "status": "success",
+        "outcome": "rollback_executed",
+        "error": null,
+        "created_at": "2026-10-25T15:57:25.588958+00:00",
+        "cost": {
+          "total": "0.005506330",
+          "input_cost": "0.004483430",
+          "output_cost": "0.0010229",
+          "currency": null,
+          "input_tokens": 83158,
+          "cached_tokens": 51968,
+          "output_tokens": 2029,
+          "failed": false
+        },
+        "trace": [
+          {
+            "kind": "thinking_step",
+            "description": "Reasoning",
+            "status": "success",
+            "started_at": "2026-10-25T15:56:39.627016+00:00",
+            "finished_at": "2026-10-25T15:56:42.899161+00:00"
+          },
+          {
+            "kind": "tool",
+            "name": "subagent",
+            "description": "Check rollback approval and verify checkout service health",
+            "status": "success",
+            "started_at": "2026-10-25T15:56:43.966005+00:00",
+            "finished_at": "2026-10-25T15:56:51.253600+00:00"
+          },
+          {
+            "kind": "thinking_step",
+            "description": "Reasoning",
+            "status": "success",
+            "started_at": "2026-10-25T15:56:51.259795+00:00",
+            "finished_at": "2026-10-25T15:56:53.820252+00:00"
+          }
+        ],
+        "summary": "## INC-1042: Rollback decision and recovery verification\n\n**Incident**\n- **Service:** checkout-api\n- **Incident ID:** INC-1042\n- **Proposal:** `prop-a3349bb80a` (rollback to v2.4.0)\n\n**Proposal status (raw tool result)**\n```\n\"status\": \"approved\", \"updated_at\": \"2026-10-25T15:52:53.018242+00:00\"\n```\nThe reviewer approved the proposal, so the rollback was executed.\n\n**Action taken:** Executed `execute_approved_rollback` for `prop-a3349bb80a`.\n\n**Execution result (raw tool result)**\n```\n{\"id\": \"prop-a3349bb80a\", \"status\": \"executed\", \"release\": \"v2.4.0\", \"health\": \"healthy\"}\n```\n\n**Service health verification (raw tool result)**\n```\n{\"service_id\": \"checkout-api\", \"error_rate_pct\": 0.3, \"p95_latency_ms\": 720, \"status\": \"healthy\", \"baseline_error_rate_pct\": 0.3, \"baseline_p95_latency_ms\": 720}\n```\n\n**Recovery summary**\n- **Active release:** v2.4.0, per the execution result. The health check output does not name a version.\n- **Current health:** healthy. Error rate is 0.3% (baseline 0.3%) and p95 latency is 720 ms (baseline 720 ms).\n- **Before the rollback:** error rate was 38% and p95 latency was 4800 ms.\n\n**Limitations**\n- The incident record for INC-1042 was not re-read after the change, so its status is not confirmed as closed.\n- The root cause (the 100 ms payment timeout in v2.4.1) remains a hypothesis. The rollback restored metrics to baseline, which supports it, but no code diff was reviewed.\n\n**Final Status**\n- **Remediation completed and recovery verified.**",
+        "summary_source": "Unedited Cominty agent text; interpret against verified SQLite and audit state"
+      }
+    ],
+    "audit": [
+      {
+        "id": 8,
+        "at": "2026-10-23T17:19:16.080463+00:00",
+        "actor": "system",
+        "action": "incident_seeded",
+        "detail": "Synthetic incident initialized"
+      },
+      {
+        "id": 9,
+        "at": "2026-10-25T15:42:37.502143+00:00",
+        "actor": "backend",
+        "action": "agent_run_running",
+        "run_kind": "investigate"
+      },
+      {
+        "id": 10,
+        "at": "2026-10-25T15:42:47.208071+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "get_incident",
+        "arguments": {
+          "incident_id": "INC-1042"
+        }
+      },
+      {
+        "id": 11,
+        "at": "2026-10-25T15:42:47.234404+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "get_deployment_history",
+        "arguments": {
+          "service_id": "checkout-api"
+        }
+      },
+      {
+        "id": 12,
+        "at": "2026-10-25T15:42:47.238301+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "get_service_metrics",
+        "arguments": {
+          "service_id": "checkout-api"
+        }
+      },
+      {
+        "id": 13,
+        "at": "2026-10-25T15:42:47.245042+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "get_recent_logs",
+        "arguments": {
+          "service_id": "checkout-api"
+        }
+      },
+      {
+        "id": 14,
+        "at": "2026-10-25T15:42:48.199628+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "get_rollback_proposals",
+        "arguments": {
+          "incident_id": "INC-1042"
+        }
+      },
+      {
+        "id": 15,
+        "at": "2026-10-25T15:42:50.841979+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "propose_rollback",
+        "arguments": {
+          "incident_id": "INC-1042",
+          "target_release": "v2.4.0"
+        }
+      },
+      {
+        "id": 16,
+        "at": "2026-10-25T15:42:50.844715+00:00",
+        "actor": "mcp-agent",
+        "action": "proposal_created",
+        "detail": "prop-a3349bb80a target=v2.4.0"
+      },
+      {
+        "id": 17,
+        "at": "2026-10-25T15:43:01.949807+00:00",
+        "actor": "backend",
+        "action": "agent_run_success",
+        "run_kind": "investigate"
+      },
+      {
+        "id": 18,
+        "at": "2026-10-25T15:52:53.018669+00:00",
+        "actor": "human-reviewer",
+        "action": "proposal_approved",
+        "detail": "prop-a3349bb80a"
+      },
+      {
+        "id": 19,
+        "at": "2026-10-25T15:57:26.110719+00:00",
+        "actor": "backend",
+        "action": "agent_run_running",
+        "run_kind": "continue"
+      },
+      {
+        "id": 20,
+        "at": "2026-10-25T15:57:37.548439+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "get_rollback_proposals",
+        "arguments": {
+          "incident_id": "INC-1042"
+        }
+      },
+      {
+        "id": 21,
+        "at": "2026-10-25T15:57:38.787640+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "execute_approved_rollback",
+        "arguments": {
+          "proposal_id": "prop-a3349bb80a"
+        }
+      },
+      {
+        "id": 22,
+        "at": "2026-10-25T15:57:38.790192+00:00",
+        "actor": "mcp-agent",
+        "action": "rollback_executed",
+        "detail": "prop-a3349bb80a -> v2.4.0"
+      },
+      {
+        "id": 23,
+        "at": "2026-10-25T15:57:40.091212+00:00",
+        "actor": "mcp-agent",
+        "action": "tool_call",
+        "tool": "verify_service_health",
+        "arguments": {
+          "service_id": "checkout-api"
+        }
+      },
+      {
+        "id": 24,
+        "at": "2026-10-25T15:57:46.171460+00:00",
+        "actor": "backend",
+        "action": "agent_run_success",
+        "run_kind": "continue"
+      }
+    ]
+  },
+  "interpretation": {
+    "verified": "Two completed SDK runs share a thread; one human approval and one MCP rollback execution; executed v2.4.0 proposal; healthy baseline metrics; resolved incident.",
+    "agent_conclusion": "The v2.4.1 payment timeout change likely caused checkout failures; rollback appears to have restored service health.",
+    "unverified": "No code diff or independent payment-provider status was retrieved; causal attribution is not conclusive.",
+    "chronology_correction": "Deployment 2026-10-23T17:04:16.080Z to incident start 2026-10-23T17:04:40.880Z is 24.8 seconds. Original agent text incorrectly says 4 seconds; proposal reason incorrectly says about 13 minutes. Original text is preserved verbatim."
+  },
+  "screenshots": [
+    {
+      "file": "screenshots/01-proposal-pending.jpg",
+      "sha256": "fa4e561cd3b44391357b6cf5c86afd06c2487c1298bdcc96c7d36ed96233ccba"
+    },
+    {
+      "file": "screenshots/02-human-approval.jpg",
+      "sha256": "26d42accbb39b37f5e243b82b43f6f12d1bf62fd55e4a3edf63338e33297bcf0"
+    },
+    {
+      "file": "screenshots/03-continuation-trace.jpg",
+      "sha256": "2774415de4b59562f0c78d9e72c9af0e431664f4b38255b04a09d273e9bd170e"
+    },
+    {
+      "file": "screenshots/04-agent-recovery-report.jpg",
+      "sha256": "7c77c950f2dbc737dd9d2e231fd39b34e5d7f566b19a90ced7a5999e786dc70b"
+    },
+    {
+      "file": "screenshots/05-recovered-service.jpg",
+      "sha256": "c72e627c9d5a54b09bc3beae3b3ed737c12cb4048e824aa97e3dc26dd8dda630"
+    }
+  ],
+  "sanitization": "No credentials, tokens, OAuth database, local paths, email addresses, raw private logs, OAuth client IDs, session IDs, or RPC IDs are included."
+}
