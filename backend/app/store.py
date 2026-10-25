@@ -206,6 +206,31 @@ def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str
         return {"id": run_id}
 
 
+def reserve_agent_run(thread_id: str | None, kind: str) -> int | None:
+    """Claim the next paid run across backend workers before contacting Cominty.
+
+    A crash leaves a running row, deliberately blocking another paid request until the remote state is checked.
+    A completed run awaiting a decision or more investigation must continue its existing thread.
+    """
+    initialize()
+    with conn(write=True) as db:
+        latest = db.execute("SELECT thread_id,status,outcome,created_at FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
+        if latest and latest["status"] in ("running", "interrupted"):
+            return None
+        if kind == "investigate" and latest and latest["status"] == "success" and latest["thread_id"]:
+            if latest["outcome"] in ("proposal_pending", "incomplete"):
+                return None
+            decision = db.execute(
+                "SELECT 1 FROM proposals WHERE incident_id='INC-1042' AND created_by='mcp-agent' "
+                "AND status IN ('approved','rejected') AND updated_at > ? LIMIT 1",
+                (latest["created_at"],)).fetchone()
+            if decision:
+                return None
+        return db.execute(
+            "INSERT INTO agent_runs (thread_id,kind,status,created_at) VALUES (?,?,'running',?)",
+            (thread_id, kind, now())).lastrowid
+
+
 def _run_row(row) -> dict | None:
     if not row:
         return None
@@ -218,6 +243,12 @@ def _run_row(row) -> dict | None:
 
 def latest_agent_run() -> dict | None:
     return _run_row(_one("SELECT * FROM agent_runs ORDER BY id DESC LIMIT 1"))
+
+
+def all_agent_runs() -> list[dict]:
+    initialize()
+    with conn() as db:
+        return [_run_row(row) for row in db.execute("SELECT * FROM agent_runs ORDER BY id")]
 
 
 def known_thread(thread_id: str) -> bool:
@@ -307,6 +338,10 @@ def decide_proposal(proposal_id: str, approve: bool) -> dict:
     """ONLY call from authenticated human-facing route (never expose as an MCP tool)."""
     initialize()
     with conn(write=True) as db:
+        if approve:
+            latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
+            if latest and latest["status"] in ("running", "interrupted"):
+                return {"error": "Agent execution is unresolved. Verify its remote status before approving rollback."}
         row = db.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
         if not row:
             return {"error":"proposal not found"}
@@ -345,6 +380,9 @@ def reset_sandbox():
     """Authenticated demo-only reset. Don't expose on a public unauthenticated instance."""
     initialize()
     with conn(write=True) as db:
+        latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
+        if latest and latest["status"] in ("running", "interrupted"):
+            return {"error": "Agent execution is unresolved. Verify its remote status before resetting the sandbox."}
         for table in ("agent_runs","audit","proposals","logs","deployments","incidents","service"):
             db.execute(f"DELETE FROM {table}")
         _seed(db)

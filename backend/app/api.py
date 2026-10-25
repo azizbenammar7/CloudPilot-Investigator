@@ -64,6 +64,11 @@ def dashboard():
             "latest_run":latest}
 
 
+@app.get("/api/agent-runs", dependencies=[Depends(require_admin)])
+def agent_runs():
+    return {"runs":store.all_agent_runs()}
+
+
 @app.post("/api/proposals/{proposal_id}/decision", dependencies=[Depends(require_admin)])
 def decision(proposal_id: str, payload: Decision):
     response = store.decide_proposal(proposal_id, payload.approve)
@@ -74,7 +79,10 @@ def decision(proposal_id: str, payload: Decision):
 
 @app.post("/api/reset", dependencies=[Depends(require_admin)])
 def reset():
-    return store.reset_sandbox()
+    response = store.reset_sandbox()
+    if "error" in response:
+        raise HTTPException(409, response["error"])
+    return response
 
 
 # This endpoint is for deterministic HTTP-level tests, not an agent action. Protected.
@@ -155,11 +163,19 @@ async def _run_agent(thread_id: str | None):
     except ImportError as exc:
         raise HTTPException(503,"Install backend/requirements.txt for cominty-sdk") from exc
     kind = "continue" if thread_id else "investigate"
-    if thread_id:
+    rejected_proposal_id = store.rejection_to_handle(thread_id) if thread_id else None
+    approved_proposal = thread_id and any(p["status"] == "approved" for p in store.get_proposals())
+    if thread_id and (rejected_proposal_id or approved_proposal):
         prompt = (
             "The human reviewer has made a decision about the pending rollback proposal for incident INC-1042. "
             "Use the tools to check proposal status, execute the approved rollback ONLY if approved, "
             "then verify service health. If rejected, do not execute anything. Report the observed tool results."
+        )
+    elif thread_id:
+        prompt = (
+            "Continue the incident investigation in this thread. Use the connected MCP tools to gather any missing "
+            "evidence and report what they show. If a safe rollback is justified, propose it for human review. "
+            "Never execute a rollback without approval, and do not claim an action occurred without tool evidence."
         )
     else:
         prompt = (
@@ -173,9 +189,11 @@ async def _run_agent(thread_id: str | None):
     except ValueError as exc:  # raised locally for a malformed user id; never reaches Cominty
         raise HTTPException(503,"COMINTY_USER_ID is not a valid Cominty user id") from exc
     trace = _Trace(events)
-    rejected_proposal_id = store.rejection_to_handle(thread_id) if thread_id else None
     since = store.now()
-    run_thread, message_id, run_id, cost = thread_id, None, None, None
+    run_id = store.reserve_agent_run(thread_id, kind)
+    if run_id is None:
+        raise HTTPException(409,"An existing agent thread or unresolved run needs attention before another paid run.")
+    run_thread, message_id, cost = thread_id, None, None
     try:
         async with client:
             if thread_id:
@@ -185,7 +203,7 @@ async def _run_agent(thread_id: str | None):
                 run_thread = str(run.thread.id)
             message_id = str(run.message_id)
             # Saved before streaming, so the ids survive a lost stream, a cancelled request or a crash.
-            run_id = store.record_agent_run(run_thread, kind, "running", message_id=message_id)["id"]
+            store.record_agent_run(run_thread, kind, "running", message_id=message_id, run_id=run_id)
             async for event in run:
                 if isinstance(event, events.Result):
                     cost = _cost(event.data.cost)
@@ -242,6 +260,9 @@ async def _exclusive_run(thread_id: str | None):
     if _agent_lock.locked():
         raise HTTPException(409,"An agent run is already in progress")
     async with _agent_lock:
+        latest = store.latest_agent_run()
+        if latest and latest["status"] in ("running", "interrupted"):
+            raise HTTPException(409,"The latest Cominty run is unresolved. Verify its remote status before starting another paid run.")
         return await _run_agent(thread_id)
 
 
