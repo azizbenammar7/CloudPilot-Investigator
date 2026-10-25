@@ -163,11 +163,19 @@ async def _run_agent(thread_id: str | None):
     except ImportError as exc:
         raise HTTPException(503,"Install backend/requirements.txt for cominty-sdk") from exc
     kind = "continue" if thread_id else "investigate"
-    if thread_id:
+    rejected_proposal_id = store.rejection_to_handle(thread_id) if thread_id else None
+    approved_proposal = thread_id and any(p["status"] == "approved" for p in store.get_proposals())
+    if thread_id and (rejected_proposal_id or approved_proposal):
         prompt = (
             "The human reviewer has made a decision about the pending rollback proposal for incident INC-1042. "
             "Use the tools to check proposal status, execute the approved rollback ONLY if approved, "
             "then verify service health. If rejected, do not execute anything. Report the observed tool results."
+        )
+    elif thread_id:
+        prompt = (
+            "Continue the incident investigation in this thread. Use the connected MCP tools to gather any missing "
+            "evidence and report what they show. If a safe rollback is justified, propose it for human review. "
+            "Never execute a rollback without approval, and do not claim an action occurred without tool evidence."
         )
     else:
         prompt = (
@@ -181,11 +189,10 @@ async def _run_agent(thread_id: str | None):
     except ValueError as exc:  # raised locally for a malformed user id; never reaches Cominty
         raise HTTPException(503,"COMINTY_USER_ID is not a valid Cominty user id") from exc
     trace = _Trace(events)
-    rejected_proposal_id = store.rejection_to_handle(thread_id) if thread_id else None
     since = store.now()
     run_id = store.reserve_agent_run(thread_id, kind)
     if run_id is None:
-        raise HTTPException(409,"The latest Cominty run is unresolved. Verify its remote status before starting another paid run.")
+        raise HTTPException(409,"An existing agent thread or unresolved run needs attention before another paid run.")
     run_thread, message_id, cost = thread_id, None, None
     try:
         async with client:

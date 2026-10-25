@@ -64,7 +64,7 @@ def install_fake(monkeypatch, run, start_error=None):
                 raise start_error
             return run
         async def send(self, thread_id, **kwargs):
-            calls.append(("send",thread_id)); return run
+            calls.append(("send",thread_id,kwargs)); return run
 
     monkeypatch.setattr(cominty_sdk,"AsyncCominty",FakeClient)
     return calls
@@ -99,7 +99,7 @@ def test_successful_run_is_persisted_and_continuable(client,monkeypatch):
     # The running and success phases of one call are a single trace entry.
     assert latest["status"] == "success" and [t["detail"] for t in latest["trace"]] == ["ok"]
     assert client.post("/api/investigations/thread-abc/continue",headers=TOKEN).status_code == 200
-    assert calls[-1] == ("send","thread-abc")
+    assert calls[-1][:2] == ("send","thread-abc")
 
 
 def test_failed_run_status_is_not_reported_as_success(client,monkeypatch):
@@ -175,7 +175,9 @@ def test_api_workflow_proposal_approval_rollback_verification(client,monkeypatch
     board=client.get("/api/dashboard").json()
     (proposal,)=board["proposals"]
     assert (proposal["status"],proposal["created_by"],board["service"]["status"]) == ("pending","mcp-agent","degraded")
+    assert client.post("/api/investigations",headers=TOKEN).status_code == 409
     assert client.post(f"/api/proposals/{proposal['id']}/decision",headers=TOKEN,json={"approve":True}).status_code == 200
+    assert client.post("/api/investigations",headers=TOKEN).status_code == 409
     r=client.post("/api/investigations/thread-abc/continue",headers=TOKEN)
     assert (r.status_code,r.json()["outcome"]) == (200,"rollback_executed")
     board=r.json()["dashboard"]
@@ -357,6 +359,9 @@ def test_api_error_before_the_run_starts_is_a_confirmed_failure(client,monkeypat
     r=client.post("/api/investigations",headers=TOKEN)
     assert r.status_code == 502 and "AuthError" in r.json()["detail"] and "provider body" not in r.json()["detail"]
     assert (store.latest_agent_run()["status"],store.latest_agent_run()["error"]) == ("failed","AuthError")
+    calls=install_fake(monkeypatch,FakeRun([],message(MessageStatus.success,"done")))
+    assert client.post("/api/investigations",headers=TOKEN).status_code == 200
+    assert [call[0] for call in calls].count("start") == 1
 
 
 def test_server_shutdown_mid_stream_keeps_the_partial_reply(client,monkeypatch):
@@ -374,9 +379,23 @@ def test_new_investigation_after_a_rejection_that_stops_early_is_incomplete(clie
     client.post("/api/investigations",headers=TOKEN)
     proposal=client.get("/api/dashboard").json()["proposals"][0]
     client.post(f"/api/proposals/{proposal['id']}/decision",headers=TOKEN,json={"approve":False})
+    assert client.post("/api/investigations",headers=TOKEN).status_code == 409
     assert client.post("/api/investigations/thread-abc/continue",headers=TOKEN).json()["outcome"] == "rejected_no_action"
     install_runs(monkeypatch,ToolCallingRun(INVESTIGATE[:2],"Continue?"),None)
     assert client.post("/api/investigations",headers=TOKEN).json()["outcome"] == "incomplete"
+
+
+def test_successful_but_incomplete_run_requires_continuation(client,monkeypatch):
+    calls=install_fake(monkeypatch,FakeRun([],message(MessageStatus.success,"More evidence needed")))
+    first=client.post("/api/investigations",headers=TOKEN)
+    assert (first.status_code,first.json()["outcome"]) == (200,"incomplete")
+    blocked=client.post("/api/investigations",headers=TOKEN)
+    assert blocked.status_code == 409
+    assert [call[0] for call in calls].count("start") == 1
+    continued=client.post("/api/investigations/thread-abc/continue",headers=TOKEN)
+    assert continued.status_code == 200
+    assert calls[-1][:2] == ("send","thread-abc")
+    assert "Continue the incident investigation" in calls[-1][2]["message"]
 
 
 class ObservingRun(FakeRun):

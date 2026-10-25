@@ -145,12 +145,17 @@ export default function App() {
   const blocked = unresolved(latest);
   const healthy = data?.service.status === 'healthy' && data.incident.status === 'resolved';
   const pending = data?.proposals.some(proposal => proposal.status === 'pending' || proposal.status === 'approved') || false;
-  const decisionReady = Boolean(latest?.thread_id && latest.status === 'success' && data?.proposals.some(proposal =>
-    (proposal.status === 'approved' || proposal.status === 'rejected') && new Date(proposal.updated_at) > new Date(latest.created_at)));
-  const retryApproved = Boolean(latest?.thread_id && latest.status === 'success' && latest.outcome === 'incomplete' && data?.proposals.some(proposal => proposal.status === 'approved'));
-  const canContinue = Boolean(token && !busy && !blocked && agentConfigured && (decisionReady || retryApproved));
-  const canStart = Boolean(token && !busy && !blocked && agentConfigured && !healthy && !pending);
-  const approved = data?.proposals.some(proposal => proposal.status === 'approved') || false;
+  const newDecision = data?.proposals.find(proposal => proposal.created_by === 'mcp-agent' &&
+    (proposal.status === 'approved' || proposal.status === 'rejected') && latest &&
+    new Date(proposal.updated_at) > new Date(latest.created_at));
+  const continuationNeeded = Boolean(latest?.thread_id && latest.status === 'success' &&
+    (latest.outcome === 'proposal_pending' || latest.outcome === 'incomplete' || newDecision));
+  const canContinue = Boolean(token && !busy && !blocked && agentConfigured && latest?.thread_id && latest.status === 'success' &&
+    (latest.outcome === 'incomplete' || newDecision));
+  const canStart = Boolean(token && !busy && !blocked && agentConfigured && !healthy && !pending && !continuationNeeded);
+  const continueLabel = newDecision?.status === 'rejected' ? 'Continue after rejection' :
+    newDecision?.status === 'approved' || data?.proposals.some(proposal => proposal.status === 'approved') ?
+      'Continue approved agent thread' : 'Continue investigation';
 
   return <div className="shell">
     <aside className="sidebar"><div className="brand"><div className="brand-icon"><Cloud size={22}/></div><div>cloudpilot<span>.ai</span><small>AGENTIC OPERATIONS</small></div></div><div className="nav-kicker">WORKSPACE</div><nav aria-label="Workspace"><div className="nav-item selected"><Activity size={18}/> Incident command <span className="nav-dot"/></div><div className="nav-item dormant"><Workflow size={18}/> Automations <span>Soon</span></div><div className="nav-item dormant"><Database size={18}/> Environments <span>1</span></div></nav><div className="sidebar-bottom"><div className="sidebar-callout"><ShieldCheck size={17}/><div><b>Human-in-the-loop</b><small>No remediation without approval.</small></div></div><div className="profile"><div className="avatar">CP</div><div><b>Demo workspace</b><small>Isolated sandbox</small></div><span className="online-dot"/></div></div></aside>
@@ -167,7 +172,7 @@ export default function App() {
             <section className="panel action-panel"><div className="panel-heading"><div><span className="section-overline">COMINTY MANAGED AGENT</span><h2>Agent activity</h2></div><span className={'connected ' + (agentConfigured ? 'on' : 'off')}><span/>{agentConfigured ? 'CONFIGURED' : 'NOT CONFIGURED'}</span></div><div className="agent-identity"><div className="ai-glyph"><Workflow size={21}/></div><div><b>CloudPilot Investigator</b><small>Tools · Evidence · Controlled actions</small></div></div><div className="status-strip" role="status"><span className="label">LATEST RUN</span><span>{busy || (latest ? latest.status === 'success' ? outcomeLabels[latest.outcome || ''] || 'Outcome not recorded' : latest.status : 'No run recorded')}</span></div>
               {timeline.length ? <div className="timeline">{timeline.map(run => <TimelineRun run={run} key={run.id}/>)}</div> : <div className="timeline-empty"><div className="empty-symbol"><Search size={24}/></div><b>No investigation yet</b><span>Start the Cominty agent to see real tool activity and evidence here.</span></div>}
               {runs === null && latest && <p className="helper">Showing the latest public run. Unlock reviewer history below to see every run and reported usage.</p>}
-              {canContinue && latest?.thread_id && <button type="button" className="button primary full" onClick={() => void runAgent(latest.thread_id || undefined)}><Play size={15}/> {approved ? 'Continue approved agent thread' : 'Continue after rejection'} <ArrowRight size={15}/></button>}
+              {canContinue && latest?.thread_id && <button type="button" className="button primary full" onClick={() => void runAgent(latest.thread_id || undefined)}><Play size={15}/> {continueLabel} <ArrowRight size={15}/></button>}
               {!latest && <p className="helper">Agent execution requires Cominty configuration, reviewer access, and connected MCP tools.</p>}
             </section></div>
           {data.proposals.length > 0 && <section className="approval-section"><div className="section-top"><div><div className="section-overline">ACTION CONTROL</div><h2>Human approval queue</h2></div><div className="security-label"><Shield size={15}/> Approval enforced server-side</div></div>{data.proposals.map(proposal => <div className="proposal" key={proposal.id}><div className="proposal-symbol"><RotateCcw size={20}/></div><div className="proposal-body"><b>Rollback checkout-api to {proposal.target_release}</b><p>{proposal.reason}</p><small>Proposal {proposal.id} · {proposal.status.toUpperCase()} · created by {proposal.created_by} · {dateTime(proposal.created_at)}</small></div><div className="proposal-actions">{proposal.status === 'pending' ? <><button type="button" className="button decline" disabled={Boolean(busy) || !token} onClick={() => void decide(proposal,false)}><XCircle size={15}/> Reject</button><button type="button" className="button approve" disabled={Boolean(busy) || !token || blocked} onClick={() => void decide(proposal,true)}><CheckCircle2 size={15}/> Approve</button></> : <span className={'status-pill ' + (proposal.status === 'rejected' ? 'critical' : 'resolved')}>{proposal.status}</span>}</div></div>)}</section>}

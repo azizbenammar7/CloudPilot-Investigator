@@ -74,9 +74,35 @@ describe('incident command', () => {
     fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
     fireEvent.click(screen.getByRole('button',{name:'Reject'}));
     await screen.findByRole('button',{name:/Continue after rejection/});
+    expect((screen.getByRole('button',{name:/Start AI investigation/}) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button',{name:/Continue after rejection/}));
     await waitFor(() => expect(screen.getAllByText(/Rejection respected · no rollback/).length).toBeGreaterThan(0));
     expect(fetchMock).toHaveBeenCalledWith('/api/investigations/thread-abc/continue',expect.objectContaining({method:'POST'}));
+  });
+
+  it('continues a completed but incomplete investigation instead of starting another', async () => {
+    const latest = run(1,'success','incomplete');
+    const fetchMock = vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(latest)) :
+      path === '/api/health' ? reply({agent_configured:true}) : path === '/api/agent-runs' ? reply({runs:[latest]}) :
+      reply({thread_id:'thread-abc',status:'success'}));
+    vi.stubGlobal('fetch',fetchMock);
+    render(<App/>);
+    await screen.findAllByText('Investigation incomplete');
+    fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
+    expect((screen.getByRole('button',{name:/Start AI investigation/}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:/Continue investigation/}));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/investigations/thread-abc/continue',expect.objectContaining({method:'POST'})));
+  });
+
+  it('allows a fresh investigation after rejection handling is complete', async () => {
+    const handled = run(2,'success','rejected_no_action');
+    const rejected = {...proposal(),status:'rejected',updated_at:'2026-10-23T10:01:30+00:00'};
+    vi.stubGlobal('fetch',vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(handled,[rejected])) : reply({agent_configured:true})));
+    render(<App/>);
+    await screen.findAllByText(/Rejection respected · no rollback/);
+    fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
+    expect((screen.getByRole('button',{name:/Start AI investigation/}) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole('button',{name:/Continue after rejection/})).toBeNull();
   });
 
   it('continues an approved proposal and shows verified recovery', async () => {
@@ -100,6 +126,7 @@ describe('incident command', () => {
     fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
     fireEvent.click(screen.getByRole('button',{name:'Approve'}));
     await screen.findByRole('button',{name:/Continue approved agent thread/});
+    expect((screen.getByRole('button',{name:/Start AI investigation/}) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button',{name:/Continue approved agent thread/}));
     await waitFor(() => expect(screen.getAllByText(/Rollback executed · recovery verified/).length).toBeGreaterThan(0));
     expect(fetchMock).toHaveBeenCalledWith('/api/investigations/thread-abc/continue',expect.objectContaining({method:'POST'}));
