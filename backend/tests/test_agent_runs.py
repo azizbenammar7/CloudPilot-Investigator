@@ -464,3 +464,22 @@ def test_questions_in_a_partial_reply_mean_the_run_needs_input(client,monkeypatc
     client.post("/api/investigations",headers=TOKEN)
     latest=store.latest_agent_run()
     assert (latest["status"],latest["outcome"],latest["questions"]) == ("interrupted","needs_input",partial.model_dump(mode="json")["questions"])
+
+
+@pytest.mark.parametrize("status",["running","interrupted"])
+def test_unresolved_run_blocks_new_paid_execution(client,monkeypatch,status):
+    store.record_agent_run("thread-abc","investigate",status,outcome="incomplete")
+    calls=install_fake(monkeypatch,FakeRun([],message(MessageStatus.success,"done")))
+    for path in ("/api/investigations","/api/investigations/thread-abc/continue"):
+        response=client.post(path,headers=TOKEN)
+        assert response.status_code == 409
+        assert "unresolved" in response.json()["detail"]
+    assert calls == []
+
+
+def test_stream_interruption_blocks_a_second_paid_run(client,monkeypatch):
+    calls=install_fake(monkeypatch,FakeRun([],message(MessageStatus.success),
+        fail_with=cominty_sdk.APIConnectionError("stream lost")))
+    assert client.post("/api/investigations",headers=TOKEN).status_code == 504
+    assert client.post("/api/investigations",headers=TOKEN).status_code == 409
+    assert [call[0] for call in calls].count("start") == 1

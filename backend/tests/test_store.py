@@ -68,6 +68,14 @@ def test_reset_clears_agent_runs():
     assert store.latest_agent_run() is None
 
 
+def test_paid_run_reservation_is_atomic_across_workers():
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        reservations=list(pool.map(lambda _: store.reserve_agent_run(None,"investigate"), range(8)))
+    assert sum(reservation is not None for reservation in reservations) == 1
+    assert store.latest_agent_run()["status"] == "running"
+    assert len(store.all_agent_runs()) == 1
+
 
 def _t(stamp):
     from datetime import datetime

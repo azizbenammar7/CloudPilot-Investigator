@@ -36,3 +36,43 @@ def test_agent_routes_refuse_without_cominty_config(tmp_path,monkeypatch):
         monkeypatch.delenv(var,raising=False)
     with TestClient(app) as client:
         assert client.post("/api/investigations",headers={"X-Demo-Token":"test-token"}).status_code == 503
+
+
+def test_run_history_requires_admin_and_preserves_cost(tmp_path,monkeypatch):
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH",str(tmp_path/"db.sqlite"))
+    monkeypatch.setenv("CLOUDPILOT_ADMIN_TOKEN","test-token")
+    store.record_agent_run("thread-1","investigate","success",outcome="incomplete",cost={"total":"0.0123"})
+    store.record_agent_run("thread-1","continue","interrupted",outcome="needs_input",questions=[{"prompt":"Next?"}])
+    with TestClient(app) as client:
+        assert client.get("/api/agent-runs").status_code == 403
+        assert client.get("/api/agent-runs",headers={"X-Demo-Token":"wrong"}).status_code == 403
+        runs=client.get("/api/agent-runs",headers={"X-Demo-Token":"test-token"}).json()["runs"]
+        assert [(run["status"],run["outcome"]) for run in runs] == [("success","incomplete"),("interrupted","needs_input")]
+        assert runs[0]["cost"] == {"total":"0.0123"}
+        assert runs[1]["questions"] == [{"prompt":"Next?"}]
+        assert "cost" not in client.get("/api/dashboard").json()["latest_run"]
+
+
+def test_approval_waits_for_unresolved_agent_run_but_rejection_is_allowed(tmp_path,monkeypatch):
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH",str(tmp_path/"db.sqlite"))
+    monkeypatch.setenv("CLOUDPILOT_ADMIN_TOKEN","test-token")
+    proposal=store.propose_rollback("INC-1042","v2.4.0","agent evidence")
+    store.record_agent_run("thread-1","investigate","interrupted",outcome="proposal_pending")
+    with TestClient(app) as client:
+        path=f"/api/proposals/{proposal['id']}/decision"
+        blocked=client.post(path,json={"approve":True},headers={"X-Demo-Token":"test-token"})
+        assert blocked.status_code == 409
+        assert store.get_proposals()[0]["status"] == "pending"
+        rejected=client.post(path,json={"approve":False},headers={"X-Demo-Token":"test-token"})
+        assert (rejected.status_code,rejected.json()["status"]) == (200,"rejected")
+
+
+def test_reset_cannot_erase_unresolved_run(tmp_path,monkeypatch):
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH",str(tmp_path/"db.sqlite"))
+    monkeypatch.setenv("CLOUDPILOT_ADMIN_TOKEN","test-token")
+    store.record_agent_run("thread-1","investigate","interrupted",outcome="incomplete")
+    with TestClient(app) as client:
+        response=client.post("/api/reset",headers={"X-Demo-Token":"test-token"})
+        assert response.status_code == 409
+        assert store.latest_agent_run()["status"] == "interrupted"
+        assert client.get("/api/dashboard").json()["incident"]["id"] == "INC-1042"
