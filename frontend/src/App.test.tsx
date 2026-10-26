@@ -11,6 +11,9 @@ const run = (id:number, status = 'success', outcome = 'incomplete', trace:unknow
   status,outcome,summary:'Agent report requires evidence review.',trace,error:null,cost:null,questions:[],
   created_at:`2026-10-23T10:0${id}:00+00:00`,
 });
+function publicRun<T extends {error:string|null}>(value:T) {
+  return {...value,summary:'',trace:[],questions:[],error:null,cost:null};
+}
 const proposal = () => ({id:'prop-1',incident_id:'INC-1042',target_release:'v2.4.0',reason:'Timeout regression after release',status:'pending',created_at:'2026-10-23T10:01:10+00:00',updated_at:'2026-10-23T10:01:10+00:00',created_by:'mcp-agent'});
 const dashboard = (latest:unknown = null, proposals:ReturnType<typeof proposal>[] = []) => ({
   incident:{id:'INC-1042',title:'Checkout failures after release',status:'open',started_at:'2026-10-23T09:00:00Z',detected_at:'2026-10-23T09:05:00Z'},
@@ -26,13 +29,16 @@ describe('incident command', () => {
     const trace = Array.from({length:10},(_,index) => ({kind:'tool',name:`Tool ${index + 1}`,status:index === 9 ? 'error' : 'success',detail:`Result ${index + 1}`,event_ids:[`event-${index}`]}));
     const first = run(1,'success','proposal_pending',trace);
     const second = {...run(2,'success','incomplete'),cost:{total:'0.0123',currency:null,input_tokens:1200,cached_tokens:20,output_tokens:300,failed:false}};
-    const fetchMock = vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(first)) : path === '/api/health' ? reply({agent_configured:true}) : reply({runs:[first,second]}));
+    const fetchMock = vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(publicRun(first))) : path === '/api/health' ? reply({agent_configured:true}) : reply({runs:[first,second]}));
     vi.stubGlobal('fetch',fetchMock);
     render(<App/>);
-    await screen.findByText('Tool 10');
-    expect(screen.getAllByText(/^Tool \d+$/)).toHaveLength(10);
+    await screen.findByText('Tool trace and report require reviewer access.');
+    expect(screen.queryByText('Tool 10')).toBeNull();
+    expect(screen.queryByText('Agent report requires evidence review.')).toBeNull();
     fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
     fireEvent.click(screen.getByRole('button',{name:'Unlock history'}));
+    await screen.findByText('Tool 10');
+    expect(screen.getAllByText(/^Tool \d+$/)).toHaveLength(10);
     await screen.findByText('Cost 0.0123 · currency unreported');
     expect(screen.getAllByRole('article',{name:/run \d/})).toHaveLength(2);
     expect(screen.getByText(/Input 1,200 · cached 20 · output 300 tokens/)).toBeTruthy();
@@ -41,7 +47,7 @@ describe('incident command', () => {
 
   it('blocks paid actions and approval while an interrupted run is unresolved', async () => {
     const interrupted = {...run(1,'interrupted','incomplete',[{kind:'tool',name:'get_incident',status:'incomplete',detail:'No final event'}]),error:'APIConnectionError'};
-    const fetchMock = vi.fn(async (path:string,_options?:RequestInit) => path === '/api/dashboard' ? reply(dashboard(interrupted,[proposal()])) : reply({agent_configured:true}));
+    const fetchMock = vi.fn(async (path:string,_options?:RequestInit) => path === '/api/dashboard' ? reply(dashboard(publicRun(interrupted),[proposal()])) : path === '/api/agent-runs' ? reply({runs:[interrupted]}) : reply({agent_configured:true}));
     vi.stubGlobal('fetch',fetchMock);
     render(<App/>);
     await screen.findByText('Remote execution is uncertain');
@@ -49,7 +55,9 @@ describe('incident command', () => {
     expect((screen.getByRole('button',{name:/Start AI investigation/}) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button',{name:'Approve'}) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button',{name:'Reject'}) as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByText('get_incident')).toBeTruthy();
+    expect(screen.queryByText('get_incident')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Unlock history'}));
+    await screen.findByText('get_incident');
     expect(fetchMock.mock.calls.every(([,options]) => !options?.method)).toBe(true);
   });
 
@@ -134,8 +142,11 @@ describe('incident command', () => {
 
   it('calls an incomplete SDK-success run incomplete and exposes failed tool evidence', async () => {
     const latest = run(1,'success','incomplete',[{kind:'tool',name:'execute_approved_rollback',status:'error',detail:'approval required'}]);
-    vi.stubGlobal('fetch',vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(latest)) : reply({agent_configured:true})));
+    vi.stubGlobal('fetch',vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(publicRun(latest))) : path === '/api/agent-runs' ? reply({runs:[latest]}) : reply({agent_configured:true})));
     render(<App/>);
+    await screen.findAllByText('Investigation incomplete');
+    fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
+    fireEvent.click(screen.getByRole('button',{name:'Unlock history'}));
     await screen.findByText('execute_approved_rollback');
     expect(screen.getAllByText('Investigation incomplete').length).toBeGreaterThan(0);
     expect(screen.getByText('approval required')).toBeTruthy();

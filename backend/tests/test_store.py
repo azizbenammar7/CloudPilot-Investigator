@@ -31,6 +31,32 @@ def test_human_approval_enables_once():
     assert store.get_service()["release"] == "v2.4.0"
 
 
+def test_execution_requires_persisted_human_approval_and_still_eligible_target():
+    proposal = store.propose_rollback("INC-1042", "v2.4.0", "reviewed evidence")
+    store.decide_proposal(proposal["id"], True)
+    with store.conn(write=True) as db:
+        db.execute("DELETE FROM audit WHERE action='proposal_approved' AND detail=?", (proposal["id"],))
+    assert "error" in store.execute_approved_rollback(proposal["id"])
+    assert store.get_service()["release"] == "v2.4.1"
+
+    with store.conn(write=True) as db:
+        db.execute("INSERT INTO audit (at,actor,action,detail) VALUES (?,?,?,?)",
+                   ("2099-01-01T00:00:00Z", "human-reviewer", "proposal_approved", proposal["id"]))
+    assert "error" in store.execute_approved_rollback(proposal["id"])
+    with store.conn(write=True) as db:
+        db.execute("UPDATE audit SET at=? WHERE action='proposal_approved' AND detail=?",
+                   (store.now(), proposal["id"]))
+        db.execute("INSERT INTO audit (at,actor,action,detail) VALUES (?,?,?,?)",
+                   (store.now(), "mcp-agent", "proposal_approved", proposal["id"]))
+    assert "error" in store.execute_approved_rollback(proposal["id"])
+    with store.conn(write=True) as db:
+        db.execute("DELETE FROM audit WHERE action='proposal_approved' AND actor='mcp-agent' AND detail=?",
+                   (proposal["id"],))
+        db.execute("UPDATE deployments SET is_stable=0 WHERE version='v2.4.0'")
+    assert "error" in store.execute_approved_rollback(proposal["id"])
+    assert store.get_service()["release"] == "v2.4.1"
+
+
 def test_rejected_proposal_never_executes():
     p=store.propose_rollback("INC-1042","v2.4.0","diagnostic")
     assert store.decide_proposal(p["id"],False)["status"] == "rejected"

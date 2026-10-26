@@ -364,9 +364,29 @@ def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dic
             return {"id":proposal_id,"status":"already_executed"}
         if prop["status"] != "approved":
             return {"error":"approval required"}
+        approvals = db.execute(
+            "SELECT at,actor FROM audit WHERE action='proposal_approved' AND detail=?",
+            (proposal_id,)).fetchall()
+        if len(approvals) != 1 or approvals[0]["actor"] != "human-reviewer":
+            return {"error":"one recorded human approval required"}
+        try:
+            approval_at = datetime.fromisoformat(approvals[0]["at"])
+            created_at = datetime.fromisoformat(prop["created_at"])
+            ordered = (approval_at.tzinfo is not None and created_at.tzinfo is not None and
+                       created_at <= approval_at <= datetime.now(timezone.utc))
+        except (TypeError, ValueError):
+            ordered = False
+        if not ordered:
+            return {"error":"human approval timestamp is invalid or out of order"}
         incident = db.execute("SELECT * FROM incidents WHERE id=?",(prop["incident_id"],)).fetchone()
         if not incident or incident["status"] != "open":
             return {"error":"incident is not open"}
+        target = db.execute(
+            "SELECT 1 FROM deployments WHERE service_id=? AND version=? AND is_stable=1",
+            (incident["service_id"], prop["target_release"])).fetchone()
+        service = db.execute("SELECT release FROM service WHERE id=?", (incident["service_id"],)).fetchone()
+        if not target or not service or service["release"] == prop["target_release"]:
+            return {"error":"rollback target is no longer eligible"}
         # State transition + approval consumption are atomic in this SQLite transaction.
         db.execute("UPDATE service SET release=?,status='healthy',error_rate=?,p95_ms=? WHERE id=?",
                    (prop["target_release"],BASELINE["error_rate_pct"],BASELINE["p95_latency_ms"],incident["service_id"]))

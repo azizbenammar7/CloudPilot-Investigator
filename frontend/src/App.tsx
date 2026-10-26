@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Activity, ArrowRight, CheckCircle2, ChevronRight, CircleHelp, Clock3, Cloud, Code2, Database, GitBranch, KeyRound, LockKeyhole, Play, RotateCcw, Search, Shield, ShieldCheck, Terminal, TriangleAlert, Workflow, XCircle} from 'lucide-react';
+import EvidencePanel, {type Evidence} from './EvidencePanel';
 
 type Incident = {id:string; title:string; status:string; started_at:string; detected_at:string|null};
 type Service = {id:string; name:string; release:string; status:string; error_rate:number; p95_ms:number};
@@ -56,7 +57,7 @@ function TraceIcon({status}:{status:string|undefined}) {
   return <CircleHelp size={15} aria-hidden="true"/>;
 }
 
-function TimelineRun({run}:{run:AgentRun}) {
+function TimelineRun({run,redacted = false}:{run:AgentRun;redacted?:boolean}) {
   return <article className="timeline-run" aria-label={`${run.kind} run ${run.id}`}>
     <div className="timeline-run-head"><div><b>{run.kind === 'continue' ? 'Agent continuation' : 'Incident investigation'}</b><small>{dateTime(run.created_at)} · SDK status: {run.status}</small></div><Outcome run={run}/></div>
     {run.thread_id && <div className="run-ids">Thread {run.thread_id}{run.message_id ? ` · Message ${run.message_id}` : ''}</div>}
@@ -66,10 +67,10 @@ function TimelineRun({run}:{run:AgentRun}) {
       {entry.description && <p>{entry.description}</p>}{entry.detail && <p className="trace-detail">{entry.detail}</p>}
       {(entry.started_at || entry.finished_at) && <small>{entry.started_at ? `Started ${time(entry.started_at)}` : 'Start not observed'}{entry.finished_at ? ` · Finished ${time(entry.finished_at)}` : ''}</small>}</div>
     </li>)}</ol>
-    {run.trace.length === 0 && <p className="helper">No tool or reasoning events were recorded for this run.</p>}
-    {run.summary && <div className="summary"><div className="summary-label">AGENT REPORT · CHECK AGAINST EVIDENCE</div><p>{run.summary}</p></div>}
-    {Boolean(run.questions?.length) && <div className="question-list"><b>Clarifying questions</b>{run.questions?.map((question,index) => <p key={index}>{question.prompt}{question.options?.length ? ` · Options: ${question.options.join(', ')}` : ''}</p>)}</div>}
-    {run.cost && <div className="usage"><b>Reported run usage</b><span>Cost {run.cost.total}{run.cost.currency ? ` ${run.cost.currency}` : ' · currency unreported'}</span><span>Input {number(run.cost.input_tokens)} · cached {number(run.cost.cached_tokens)} · output {number(run.cost.output_tokens)} tokens</span></div>}
+    {run.trace.length === 0 && <p className="helper">{redacted ? 'Tool trace and report require reviewer access.' : 'No tool or reasoning events were recorded for this run.'}</p>}
+    {!redacted && run.summary && <div className="summary"><div className="summary-label">AGENT REPORT · CHECK AGAINST EVIDENCE</div><p>{run.summary}</p></div>}
+    {!redacted && Boolean(run.questions?.length) && <div className="question-list"><b>Clarifying questions</b>{run.questions?.map((question,index) => <p key={index}>{question.prompt}{question.options?.length ? ` · Options: ${question.options.join(', ')}` : ''}</p>)}</div>}
+    {!redacted && run.cost && <div className="usage"><b>Reported run usage</b><span>Cost {run.cost.total}{run.cost.currency ? ` ${run.cost.currency}` : ' · currency unreported'}</span><span>Input {number(run.cost.input_tokens)} · cached {number(run.cost.cached_tokens)} · output {number(run.cost.output_tokens)} tokens</span></div>}
   </article>;
 }
 
@@ -83,6 +84,8 @@ export default function App() {
   const [busy,setBusy] = useState('');
   const [error,setError] = useState('');
   const [historyError,setHistoryError] = useState('');
+  const [evidence,setEvidence] = useState<Evidence|null>(null);
+  const [evidenceError,setEvidenceError] = useState('');
   const [lastUpdate,setLastUpdate] = useState('');
   const [tab,setTab] = useState<'activity'|'evidence'|'deployment'>('activity');
   const historyRequest = useRef(0);
@@ -90,8 +93,15 @@ export default function App() {
   const refreshPublic = useCallback(async () => {
     setLoading(true);
     try {
-      const [dashboard,health] = await Promise.all([api<Dashboard>('/api/dashboard'),api<{agent_configured:boolean}>('/api/health')]);
+      const [dashboard,health,verification] = await Promise.all([
+        api<Dashboard>('/api/dashboard'), api<{agent_configured:boolean}>('/api/health'),
+        api<Evidence>('/api/evidence').then(result => {
+          if (!Array.isArray(result.checks)) throw new Error('Invalid verification response');
+          return result;
+        }).then(result => ({result,error:''})).catch(failure => ({result:null,error:(failure as Error).message})),
+      ]);
       setData(dashboard); setAgentConfigured(Boolean(health.agent_configured)); setLastUpdate(new Date().toLocaleTimeString());
+      setEvidence(verification.result); setEvidenceError(verification.error);
     } finally { setLoading(false); }
   }, []);
 
@@ -170,12 +180,13 @@ export default function App() {
         {data && <><div className="metrics"><Metric label="Service health" value={data.service.status === 'healthy' ? 'Healthy' : 'Degraded'} hint={healthy ? 'Incident resolved' : 'Action required'} tone={healthy ? 'good' : 'danger'}/><Metric label="Error rate" value={`${data.service.error_rate}%`} hint={`Baseline ${data.metrics.baseline_error_rate_pct}%`} tone={healthy ? 'good' : 'danger'}/><Metric label="P95 latency" value={`${number(data.service.p95_ms)} ms`} hint={`Baseline ${number(data.metrics.baseline_p95_latency_ms)} ms`}/><Metric label="Current release" value={data.service.release} hint="checkout-api · simulated environment"/></div>
           <div className="body-grid"><section className="panel incident-panel"><div className="panel-heading"><div><span className="section-overline">PRIMARY INCIDENT</span><h2>{data.incident.title}</h2></div><span className={'status-pill ' + (healthy ? 'resolved' : 'critical')}>{healthy ? <CheckCircle2 size={13}/> : <TriangleAlert size={13}/>} {data.incident.status}</span></div><div className="incident-meta"><span><Code2 size={15}/> {data.incident.id}</span><span><Cloud size={15}/> {data.service.name}</span><span><Clock3 size={15}/> Detected {dateTime(data.incident.detected_at)}</span></div><div className="incident-explainer"><div className="accent-line"/><div><b>{healthy ? 'Service restored after an approved rollback.' : 'Checkout transactions are failing after deployment.'}</b><p>{healthy ? 'The sandbox shows the stable release active and incident resolved. Review the audit trail for the operation.' : 'Compare metrics, logs, and release history before deciding whether a rollback is justified.'}</p></div></div><div className="subheading"><GitBranch size={16}/> Deployment trail</div><div className="releases">{data.deployments.map(deployment => <div className="release" key={deployment.version}><div className={'release-icon ' + (deployment.is_stable ? 'stable' : 'warning')}><GitBranch size={15}/></div><div className="release-data"><b>{deployment.version} <span className={'tiny-pill ' + (deployment.is_stable ? 'stable' : 'warning')}>{deployment.is_stable ? 'KNOWN GOOD' : 'REGRESSION CANDIDATE'}</span></b><small>{deployment.change_description} · {dateTime(deployment.deployed_at)}</small></div></div>)}</div></section>
             <section className="panel action-panel"><div className="panel-heading"><div><span className="section-overline">COMINTY MANAGED AGENT</span><h2>Agent activity</h2></div><span className={'connected ' + (agentConfigured ? 'on' : 'off')}><span/>{agentConfigured ? 'CONFIGURED' : 'NOT CONFIGURED'}</span></div><div className="agent-identity"><div className="ai-glyph"><Workflow size={21}/></div><div><b>CloudPilot Investigator</b><small>Tools · Evidence · Controlled actions</small></div></div><div className="status-strip" role="status"><span className="label">LATEST RUN</span><span>{busy || (latest ? latest.status === 'success' ? outcomeLabels[latest.outcome || ''] || 'Outcome not recorded' : latest.status : 'No run recorded')}</span></div>
-              {timeline.length ? <div className="timeline">{timeline.map(run => <TimelineRun run={run} key={run.id}/>)}</div> : <div className="timeline-empty"><div className="empty-symbol"><Search size={24}/></div><b>No investigation yet</b><span>Start the Cominty agent to see real tool activity and evidence here.</span></div>}
-              {runs === null && latest && <p className="helper">Showing the latest public run. Unlock reviewer history below to see every run and reported usage.</p>}
+              {timeline.length ? <div className="timeline">{timeline.map(run => <TimelineRun run={run} redacted={runs === null} key={run.id}/>)}</div> : <div className="timeline-empty"><div className="empty-symbol"><Search size={24}/></div><b>No investigation yet</b><span>Start the Cominty agent to see real tool activity and evidence here.</span></div>}
+              {runs === null && latest && <p className="helper">Showing public run status only. Unlock reviewer history below to inspect reports, tool traces, and usage.</p>}
               {canContinue && latest?.thread_id && <button type="button" className="button primary full" onClick={() => void runAgent(latest.thread_id || undefined)}><Play size={15}/> {continueLabel} <ArrowRight size={15}/></button>}
               {!latest && <p className="helper">Agent execution requires Cominty configuration, reviewer access, and connected MCP tools.</p>}
             </section></div>
           {data.proposals.length > 0 && <section className="approval-section"><div className="section-top"><div><div className="section-overline">ACTION CONTROL</div><h2>Human approval queue</h2></div><div className="security-label"><Shield size={15}/> Approval enforced server-side</div></div>{data.proposals.map(proposal => <div className="proposal" key={proposal.id}><div className="proposal-symbol"><RotateCcw size={20}/></div><div className="proposal-body"><b>Rollback checkout-api to {proposal.target_release}</b><p>{proposal.reason}</p><small>Proposal {proposal.id} · {proposal.status.toUpperCase()} · created by {proposal.created_by} · {dateTime(proposal.created_at)}</small></div><div className="proposal-actions">{proposal.status === 'pending' ? <><button type="button" className="button decline" disabled={Boolean(busy) || !token} onClick={() => void decide(proposal,false)}><XCircle size={15}/> Reject</button><button type="button" className="button approve" disabled={Boolean(busy) || !token || blocked} onClick={() => void decide(proposal,true)}><CheckCircle2 size={15}/> Approve</button></> : <span className={'status-pill ' + (proposal.status === 'rejected' ? 'critical' : 'resolved')}>{proposal.status}</span>}</div></div>)}</section>}
+          <EvidencePanel evidence={evidence} loading={loading} error={evidenceError}/>
           <section className="panel evidence-panel"><div className="tabbar" aria-label="Incident evidence"><button type="button" className={tab === 'activity' ? 'active' : ''} aria-pressed={tab === 'activity'} onClick={() => setTab('activity')}><Activity size={15}/> Recent audit</button><button type="button" className={tab === 'evidence' ? 'active' : ''} aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}><Terminal size={15}/> System logs</button><button type="button" className={tab === 'deployment' ? 'active' : ''} aria-pressed={tab === 'deployment'} onClick={() => setTab('deployment')}><GitBranch size={15}/> Releases</button></div><div className="tabcontent">{tab === 'activity' ? data.audit.map(event => <div className="log-row" key={event.id}><span className="log-marker neutral"/><span className="log-main"><b>{event.action.replaceAll('_',' ')}</b><small>{event.detail} · {event.actor}</small></span><span className="log-time">{dateTime(event.at)}</span></div>) : tab === 'evidence' ? data.logs.map((log,index) => <div className="log-row" key={index}><span className={'log-marker ' + log.severity}/><span className="log-main"><b>{log.severity}</b><small>{log.message}</small></span><span className="log-time">{dateTime(log.at)}</span></div>) : data.deployments.map(deployment => <div className="log-row" key={deployment.version}><span className="log-marker neutral"/><span className="log-main"><b>{deployment.version}</b><small>{deployment.change_description}</small></span><span className="log-time">{dateTime(deployment.deployed_at)}</span></div>)}</div></section>
         </>}
         <section className="access-panel"><div><div className="access-title"><LockKeyhole size={17}/> Reviewer access</div><p>Required for agent runs, human decisions, and complete run history. The token stays in this browser tab’s memory.</p>{historyError && <p className="access-error" role="alert">Run history: {historyError}</p>}</div><div className="token-control"><KeyRound size={17}/><input aria-label="Demo access token" type="password" autoComplete="off" value={token} placeholder="Enter reviewer token" disabled={Boolean(busy)} onChange={event => {historyRequest.current++; setToken(event.target.value); setRuns(null); setHistoryError(''); setHistoryLoading(false);}}/><button type="button" className="button secondary" disabled={!token || historyLoading} onClick={() => void loadHistory(token)}>{historyLoading ? 'Loading…' : runs === null ? 'Unlock history' : 'Refresh history'}</button></div></section>

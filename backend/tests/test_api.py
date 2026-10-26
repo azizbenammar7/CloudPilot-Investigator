@@ -41,16 +41,30 @@ def test_agent_routes_refuse_without_cominty_config(tmp_path,monkeypatch):
 def test_run_history_requires_admin_and_preserves_cost(tmp_path,monkeypatch):
     monkeypatch.setenv("CLOUDPILOT_DB_PATH",str(tmp_path/"db.sqlite"))
     monkeypatch.setenv("CLOUDPILOT_ADMIN_TOKEN","test-token")
-    store.record_agent_run("thread-1","investigate","success",outcome="incomplete",cost={"total":"0.0123"})
-    store.record_agent_run("thread-1","continue","interrupted",outcome="needs_input",questions=[{"prompt":"Next?"}])
+    store.record_agent_run("thread-1","investigate","success",outcome="incomplete",cost={"total":"0.0123"},
+                           summary="private agent report", trace=[{"kind":"tool","detail":"private tool output"}])
+    store.record_agent_run("thread-1","continue","interrupted",outcome="needs_input",
+                           summary="private latest report", error="private provider error",
+                           trace=[{"detail":"private latest tool output"}], questions=[{"prompt":"private question"}])
     with TestClient(app) as client:
         assert client.get("/api/agent-runs").status_code == 403
         assert client.get("/api/agent-runs",headers={"X-Demo-Token":"wrong"}).status_code == 403
         runs=client.get("/api/agent-runs",headers={"X-Demo-Token":"test-token"}).json()["runs"]
         assert [(run["status"],run["outcome"]) for run in runs] == [("success","incomplete"),("interrupted","needs_input")]
         assert runs[0]["cost"] == {"total":"0.0123"}
-        assert runs[1]["questions"] == [{"prompt":"Next?"}]
-        assert "cost" not in client.get("/api/dashboard").json()["latest_run"]
+        assert runs[1]["questions"] == [{"prompt":"private question"}]
+        public_run = client.get("/api/dashboard").json()["latest_run"]
+        assert "cost" not in public_run
+        assert public_run["summary"] == ""
+        assert public_run["trace"] == []
+        assert public_run["questions"] == []
+        assert public_run["error"] is None
+        assert "private agent report" not in str(public_run)
+        assert "private latest" not in str(public_run)
+        assert "private provider error" not in str(public_run)
+        assert "private question" not in str(public_run)
+        assert runs[0]["summary"] == "private agent report"
+        assert runs[0]["trace"][0]["detail"] == "private tool output"
 
 
 def test_approval_waits_for_unresolved_agent_run_but_rejection_is_allowed(tmp_path,monkeypatch):

@@ -4,6 +4,8 @@ CloudPilot Investigator is an agent-native incident response prototype built for
 
 The first complete workflow ran on October 25, 2026 with real Cominty `chat.start` and `chat.send` requests and real MCP calls. The service and rollback are **simulated state in SQLite**; no production cloud resource was changed. The [sanitized execution record](docs/LIVE_EXECUTION.md) links to the evidence and distinguishes observed facts from agent interpretation.
 
+The [product roadmap](docs/PRODUCT_ROADMAP.md) separates the Release 2.0 challenge milestones from later Release 3.0 work. Milestone 1 adds a deterministic [Evidence & Safety verifier](docs/PHASE_4A.md) and reviewer panel; it remains under PR review.
+
 ![Recovered CloudPilot dashboard](docs/evidence/screenshots/05-recovered-service.jpg)
 
 ## Why an agent belongs in this workflow
