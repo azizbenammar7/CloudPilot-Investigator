@@ -12,6 +12,16 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - name: Test deterministic sandbox
         run: cd backend && PYTHONPATH=. pytest -q
+      - name: Run offline safety evaluation (100% regression threshold)
+        run: python scripts/evaluate_safety.py --minimum-pass-rate 100
+      - name: Verify checked-in evaluation report
+        run: git diff --exit-code -- frontend/src/evaluation-report.json docs/SAFETY_EVALUATION_RESULTS.md
+      - name: Check installed Python dependencies
+        run: python -m pip check
+      - name: Audit Python dependencies
+        run: |
+          python -m pip install pip-audit==2.10.1
+          pip-audit
   frontend-build:
     runs-on: ubuntu-latest
     steps:
@@ -21,3 +31,5 @@ jobs:
       - run: cd frontend && npm ci
       - run: cd frontend && npm test
       - run: cd frontend && npm run build
+      - name: Audit production JavaScript dependencies
+        run: cd frontend && npm audit --omit=dev --audit-level=high
