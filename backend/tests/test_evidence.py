@@ -33,6 +33,35 @@ def test_timeline_calculates_24_point_8_seconds_from_stored_timestamps():
     assert result["documented_findings"] == []  # Never attribute the historic agent error to a new seed.
 
 
+def test_timeline_normalizes_timezones_and_does_not_infer_missing_history():
+    with store.conn(write=True) as db:
+        db.execute("UPDATE deployments SET deployed_at='2026-10-23T19:04:16.080+02:00' WHERE version='v2.4.1'")
+        db.execute("UPDATE incidents SET started_at='2026-10-23T17:04:40.880Z' WHERE id='INC-1042'")
+    assert evidence.verify_incident()["timeline"]["elapsed_seconds"] == 24.8
+    with store.conn(write=True) as db:
+        db.execute("UPDATE deployments SET deployed_at='bad timestamp' WHERE version='v2.4.1'")
+        db.execute("UPDATE deployments SET deployed_at='bad timestamp' WHERE version='v2.4.0'")
+    result = evidence.verify_incident()
+    assert result["timeline"] is None
+    assert check(result, "timeline")["status"] == "warning"
+
+
+def test_documented_timing_discrepancy_requires_preserved_claims():
+    with store.conn(write=True) as db:
+        db.execute("INSERT INTO proposals (id,incident_id,target_release,reason,status,created_at,updated_at,created_by) "
+                   "VALUES (?,?,?,?,?,?,?,?)", ("prop-a3349bb80a", "INC-1042", "v2.4.0",
+                   "Failures began ~13 min after deployment", "pending", store.now(), store.now(), "mcp-agent"))
+        db.execute("INSERT INTO agent_runs (thread_id,kind,status,summary,created_at) VALUES (?,?,?,?,?)",
+                   ("historic-thread", "investigate", "success", "Deployment was 4 seconds before incident start", store.now()))
+    result = evidence.verify_incident()
+    assert len(result["documented_findings"]) == 1
+    sources = result["documented_findings"][0]["sources"]
+    assert {s.get("table") for s in sources} >= {"proposals", "agent_runs"}
+    with store.conn(write=True) as db:
+        db.execute("UPDATE proposals SET reason='No chronology claim' WHERE id='prop-a3349bb80a'")
+    assert evidence.verify_incident()["documented_findings"] == []
+
+
 def test_completed_rollback_checks_order_target_and_real_metrics():
     pid = completed_rollback()
     result = evidence.verify_incident()
@@ -45,6 +74,17 @@ def test_completed_rollback_checks_order_target_and_real_metrics():
     assert result["metrics"]["post_remediation"]["error_rate_pct"] == 0.3
     assert result["metrics"]["post_remediation"]["p95_latency_ms"] == 720
     assert result["metrics"]["baseline"]["source"]["table"] == "logs"
+    assert check(result, "degradation")["status"] == "pass"
+    assert "38" in check(result, "degradation")["detail"]
+
+
+def test_resolved_incident_without_execution_is_state_contradiction():
+    with store.conn(write=True) as db:
+        db.execute("UPDATE incidents SET status='resolved' WHERE id='INC-1042'")
+        db.execute("UPDATE service SET status='healthy' WHERE id='checkout-api'")
+    result = evidence.verify_incident()
+    assert check(result, "state_consistency")["status"] == "failed"
+    assert {source["table"] for source in check(result, "state_consistency")["sources"]} == {"incidents", "service"}
 
 
 def test_missing_or_late_human_approval_fails_authorization():
@@ -101,6 +141,13 @@ def test_missing_records_and_unresolved_runs_are_explicit():
     assert check(result, "historical_metrics")["status"] == "warning"
     assert check(result, "agent_runs")["status"] == "warning"
     assert any("remote reconciliation" in item for item in result["unknowns"])
+    assert all(item["sources"] for item in result["checks"])
+
+
+def test_absent_incident_has_scoped_source_lookup():
+    result = evidence.verify_incident("INC-UNKNOWN")
+    assert result["status"] == "warning"
+    assert result["checks"][0]["sources"] == [{"table": "incidents", "filters": {"id": "INC-UNKNOWN"}}]
 
 
 def test_public_api_is_read_only_and_excludes_agent_prose_and_cost():

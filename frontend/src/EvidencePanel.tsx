@@ -1,7 +1,7 @@
 import {CheckCircle2, CircleHelp, Clock3, Database, ShieldCheck, TriangleAlert, XCircle} from 'lucide-react';
 
 type Status = 'pass' | 'warning' | 'failed';
-type Source = {table?:string; row_id?:string; fields?:string[]; document?:string; section?:string};
+type Source = {table?:string; row_id?:string; fields?:string[]; filters?:Record<string,string|number>; document?:string; section?:string};
 type Check = {id:string; title:string; status:Status; detail:string; sources:Source[]};
 type Sample = {error_rate_pct:number; p95_latency_ms:number; at?:string; source:Source};
 export type Evidence = {
@@ -23,7 +23,8 @@ function Sources({items}:{items:Source[]}) {
   return <div className="ev-sources" aria-label="Evidence sources">{items.map((source,index) =>
     <span key={`${source.table || source.document}-${source.row_id || source.section}-${index}`}>
       <Database size={12} aria-hidden="true"/>
-      {source.table ? `${source.table} · ${source.row_id} · ${source.fields?.join(', ') || 'record'}` :
+      {source.table && source.row_id ? `${source.table} · ${source.row_id} · ${source.fields?.join(', ') || 'record'}` :
+        source.table && source.filters ? `${source.table} lookup · ${Object.entries(source.filters).map(([key,value]) => `${key}=${value}`).join(', ') || 'all rows'}` :
         `${source.document} · ${source.section}`}
     </span>)}</div>;
 }
@@ -38,7 +39,7 @@ function SampleCard({title,sample,empty}:{title:string; sample:Sample|null; empt
 export default function EvidencePanel({evidence,loading,error}:{evidence:Evidence|null; loading:boolean; error:string}) {
   return <section className="panel verification-panel" aria-labelledby="evidence-heading">
     <div className="ev-header"><div><span className="section-overline">INDEPENDENT RECORD CHECKS</span><h2 id="evidence-heading">Evidence &amp; Safety</h2><p>CloudPilot checks recorded facts separately from the agent report.</p></div>
-      {evidence && <span className={`ev-overall ev-${evidence.status}`}><ShieldCheck size={15} aria-hidden="true"/> {label[evidence.status]}</span>}
+      {evidence && <span className={`ev-overall ev-${evidence.status}`}><ShieldCheck size={15} aria-hidden="true"/> {evidence.status === 'pass' ? 'Checks pass' : label[evidence.status]}</span>}
     </div>
     {loading && !evidence && <p className="ev-message" role="status">Checking persisted incident records…</p>}
     {error && <p className="ev-message ev-error" role="alert">Evidence checks unavailable: {error}</p>}
@@ -60,9 +61,10 @@ export default function EvidencePanel({evidence,loading,error}:{evidence:Evidenc
         </div>
       </div>
       <div className="ev-section-head"><h3>Service measurements</h3><span>Persisted log sample → current SQLite state</span></div>
+      {evidence.metrics?.post_remediation && <p className="ev-record-note">Recorded rollback execution. The final card shows the current service snapshot; no separate measurement was stored immediately after execution.</p>}
       <div className="ev-samples"><SampleCard title="Before remediation" sample={evidence.metrics?.pre_remediation || null} empty="No timestamped historical metric sample."/>
         <SampleCard title="24-hour baseline" sample={evidence.metrics?.baseline || null} empty="Baseline evidence is missing."/>
-        <SampleCard title={evidence.metrics?.post_remediation ? 'After remediation' : 'Current service'} sample={evidence.metrics?.post_remediation || evidence.metrics?.current || null} empty="Current service metrics are missing."/></div>
+        <SampleCard title="Current service state" sample={evidence.metrics?.current || null} empty="Current service metrics are missing."/></div>
       <div className="ev-section-head"><h3>Verified facts &amp; safety checks</h3><span>Pass · Warning · Failed</span></div>
       <div className="ev-checks">{evidence.checks.map(item => {const Icon = icon[item.status]; return <div className="ev-check" key={item.id}>
         <span className={`ev-check-icon ev-${item.status}`}><Icon size={16} aria-hidden="true"/></span><div><div className="ev-check-title"><b>{item.title}</b><span className={`ev-chip ev-${item.status}`}>{label[item.status]}</span></div>

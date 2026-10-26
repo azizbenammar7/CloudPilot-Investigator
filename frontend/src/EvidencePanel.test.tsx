@@ -28,7 +28,8 @@ describe('Evidence & Safety panel', () => {
     expect(within(panel).getByText('v2.4.1 deployed before the recorded incident start.')).toBeTruthy();
     expect(within(panel).getByText('Human authorization before rollback')).toBeTruthy();
     expect(within(panel).getByText('Before remediation')).toBeTruthy();
-    expect(within(panel).getByText('After remediation')).toBeTruthy();
+    expect(within(panel).getByText('Current service state')).toBeTruthy();
+    expect(within(panel).getByText(/Recorded rollback execution/)).toBeTruthy();
     expect(within(panel).getByText('Plausible hypothesis')).toBeTruthy();
     expect(within(panel).getByText('Documented review finding')).toBeTruthy();
     expect(within(panel).getAllByLabelText('Evidence sources').length).toBeGreaterThan(3);
@@ -52,5 +53,14 @@ describe('Evidence & Safety panel', () => {
     render(<EvidencePanel evidence={null} loading={false} error="network unavailable"/>);
     expect(screen.getByRole('alert').textContent).toContain('network unavailable');
     expect(screen.queryByText('Pass')).toBeNull();
+  });
+
+  it('labels an open incident without an execution as current state only', () => {
+    const open:Evidence = {...verified, metrics:{...verified.metrics!,post_remediation:null}, documented_findings:[],
+      checks:[{id:'state_consistency',title:'Incident and service state',status:'pass',detail:'Open incident matches degraded service.',sources:[source]}]};
+    render(<EvidencePanel evidence={open} loading={false} error=""/>);
+    expect(screen.getByText('Current service state')).toBeTruthy();
+    expect(screen.getByText(/No rollback execution is recorded/)).toBeTruthy();
+    expect(screen.queryByText(/Recorded rollback execution/)).toBeNull();
   });
 });
