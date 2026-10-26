@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import store
+from . import evidence, store
 
 log = logging.getLogger("cloudpilot")
 # One agent run at a time: protects Cominty credits from double clicks and keeps runs ordered.
@@ -67,6 +67,12 @@ def dashboard():
 @app.get("/api/agent-runs", dependencies=[Depends(require_admin)])
 def agent_runs():
     return {"runs":store.all_agent_runs()}
+
+
+@app.get("/api/evidence")
+def verified_evidence():
+    # Only structured record checks are public. Run summaries, traces and costs stay on the protected route.
+    return evidence.verify_incident()
 
 
 @app.post("/api/proposals/{proposal_id}/decision", dependencies=[Depends(require_admin)])

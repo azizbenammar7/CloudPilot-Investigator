@@ -1,0 +1,222 @@
+"""Read-only, deterministic checks over the incident sandbox's persisted records.
+
+This module never treats an agent summary as evidence. A historical metric sample exists
+only when the original timestamped service log can be parsed in its known format.
+"""
+import re
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+
+from . import store
+
+
+METRIC_LOG = re.compile(
+    r"Checkout error rate (?P<error>[\d.]+)% and p95 latency (?P<p95>\d+) ms over the last 5 minutes "
+    r"\(previous 24 h baseline: (?P<baseline_error>[\d.]+)%, (?P<baseline_p95>\d+) ms\)"
+)
+
+
+def _time(value):
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return result.astimezone(timezone.utc) if result.tzinfo else None
+    except (AttributeError, ValueError):
+        return None
+
+
+def _source(table, row, fields):
+    return {"table": table, "row_id": str(row), "fields": fields}
+
+
+def _check(key, title, status, detail, sources=()):
+    return {"id": key, "title": title, "status": status, "detail": detail, "sources": list(sources)}
+
+
+def verify_incident(incident_id="INC-1042"):
+    """Return one SQLite snapshot, with no writes and no agent or network calls."""
+    # SQLite itself enforces read-only access. BEGIN fixes one snapshot for every check.
+    with closing(sqlite3.connect(store.db_path().resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        incident = db.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
+        if incident is None:
+            return {"incident_id": incident_id, "status": "warning", "checks": [
+                _check("incident", "Incident record", "warning", "Incident record is missing.")],
+                "timeline": None, "metrics": None, "hypotheses": [], "unknowns": ["Incident record is missing."],
+                "documented_findings": []}
+        service = db.execute("SELECT * FROM service WHERE id=?", (incident["service_id"],)).fetchone()
+        deployments = db.execute("SELECT * FROM deployments WHERE service_id=?", (incident["service_id"],)).fetchall()
+        logs = db.execute("SELECT * FROM logs WHERE service_id=? ORDER BY id DESC", (incident["service_id"],)).fetchall()
+        proposals = db.execute("SELECT * FROM proposals WHERE incident_id=? ORDER BY created_at", (incident_id,)).fetchall()
+        audit = db.execute("SELECT * FROM audit ORDER BY id").fetchall()
+        runs = db.execute("SELECT id,status,outcome,thread_id FROM agent_runs ORDER BY id").fetchall()
+
+    checks = []
+    unknowns = []
+    incident_source = _source("incidents", incident_id, ["started_at", "status"])
+    candidates = [d for d in deployments if _time(d["deployed_at"]) and _time(incident["started_at"])
+                  and _time(d["deployed_at"]) <= _time(incident["started_at"])]
+    deployment = max(candidates, key=lambda d: _time(d["deployed_at"])) if candidates else None
+    timeline = None
+    if deployment:
+        elapsed = round((_time(incident["started_at"]) - _time(deployment["deployed_at"])).total_seconds(), 3)
+        timeline = {"deployment_version": deployment["version"], "deployed_at": deployment["deployed_at"],
+                    "incident_started_at": incident["started_at"], "elapsed_seconds": elapsed,
+                    "sources": [_source("deployments", deployment["id"], ["deployed_at", "version"]), incident_source]}
+        checks.append(_check("timeline", "Deployment → incident timing", "pass",
+                             f"Incident began {elapsed:g} seconds after {deployment['version']} deployed.", timeline["sources"]))
+    else:
+        checks.append(_check("timeline", "Deployment → incident timing", "warning",
+                             "A valid incident start and preceding deployment timestamp are required.", [incident_source]))
+        unknowns.append("Deployment-to-incident elapsed time cannot be calculated from available timestamps.")
+
+    stable = [d for d in deployments if d["is_stable"] == 1 and _time(d["deployed_at"]) and
+              _time(incident["started_at"]) and _time(d["deployed_at"]) < _time(incident["started_at"])]
+    known_good = max(stable, key=lambda d: _time(d["deployed_at"])) if stable else None
+    target_sources = [_source("deployments", known_good["id"], ["version", "is_stable", "deployed_at"])] if known_good else []
+    if known_good:
+        checks.append(_check("known_good", "Known-good rollback target", "pass",
+                             f"{known_good['version']} is the latest deployment marked stable.", target_sources))
+    else:
+        checks.append(_check("known_good", "Known-good rollback target", "warning",
+                             "No deployment is marked stable.", []))
+        unknowns.append("A known-good rollback target is not recorded.")
+
+    executions = [a for a in audit if a["action"] == "rollback_executed"]
+    matching_executions = [a for a in executions if any(
+        a["detail"] == f"{p['id']} -> {p['target_release']}" for p in proposals)]
+    first_execution = min((_time(a["at"]) for a in executions if _time(a["at"])), default=None)
+    historical = None
+    for log in logs:
+        sampled_at = _time(log["at"])
+        match = METRIC_LOG.search(log["message"])
+        if (match and sampled_at and _time(incident["started_at"]) and
+                sampled_at >= _time(incident["started_at"]) and
+                (first_execution is None or sampled_at < first_execution)):
+            historical = {"error_rate_pct": float(match["error"]), "p95_latency_ms": int(match["p95"]),
+                          "baseline_error_rate_pct": float(match["baseline_error"]),
+                          "baseline_p95_latency_ms": int(match["baseline_p95"]), "at": log["at"],
+                          "source": _source("logs", log["id"], ["at", "message"])}
+            break
+    current = ({"error_rate_pct": service["error_rate"], "p95_latency_ms": service["p95_ms"],
+                "status": service["status"], "release": service["release"],
+                "source": _source("service", service["id"], ["error_rate", "p95_ms", "status", "release"])}
+               if service else None)
+    if not current:
+        checks.append(_check("service", "Current service record", "warning",
+                             "The incident's service record is missing.", [incident_source]))
+        unknowns.append("Current service metrics and release cannot be verified.")
+    metrics = {"pre_remediation": historical, "baseline": ({
+        "error_rate_pct": historical["baseline_error_rate_pct"],
+        "p95_latency_ms": historical["baseline_p95_latency_ms"], "source": historical["source"]}
+        if historical else None), "current": current,
+        "post_remediation": current if matching_executions and current else None}
+    if historical:
+        checks.append(_check("historical_metrics", "Pre-remediation measurement", "pass",
+                             "A timestamped metric log records the degraded sample and 24-hour baseline.",
+                             [historical["source"]]))
+    else:
+        checks.append(_check("historical_metrics", "Pre-remediation measurement", "warning",
+                             "No parseable, timestamped pre-remediation metric log was found."))
+        unknowns.append("Historical error rate and p95 latency are unavailable as structured measurements.")
+    if current and historical and matching_executions:
+        recovered = (current["error_rate_pct"] <= historical["baseline_error_rate_pct"] and
+                     current["p95_latency_ms"] <= historical["baseline_p95_latency_ms"] and
+                     current["status"] == "healthy" and incident["status"] == "resolved")
+        checks.append(_check("recovery", "Recorded recovery", "pass" if recovered else "failed",
+                             "Current service metrics meet the recorded baseline and the incident is resolved."
+                             if recovered else "Current metrics or incident state do not meet the recorded baseline.",
+                             [current["source"], historical["source"], incident_source]))
+    elif matching_executions:
+        checks.append(_check("recovery", "Recorded recovery", "warning",
+                             "Execution exists, but the baseline or current service record is missing."))
+
+    for proposal in proposals:
+        pid = proposal["id"]
+        prop_source = _source("proposals", pid, ["status", "target_release", "created_by"])
+        approvals = [a for a in audit if a["action"] == "proposal_approved" and a["detail"] == pid]
+        rejections = [a for a in audit if a["action"] == "proposal_rejected" and a["detail"] == pid]
+        executed = [a for a in executions if a["detail"] == f"{pid} -> {proposal['target_release']}"]
+        malformed_exec = [a for a in executions if a["detail"].split(" -> ")[0] == pid and a not in executed]
+        sources = [prop_source] + [_source("audit", a["id"], ["at", "actor", "action", "detail"])
+                                   for a in approvals + rejections + executed + malformed_exec]
+        target_valid = bool(known_good and proposal["target_release"] == known_good["version"])
+        checks.append(_check(f"target-{pid}", "Proposal target", "pass" if target_valid else "failed",
+                             f"{proposal['target_release']} matches the latest stable deployment." if target_valid else
+                             f"{proposal['target_release']} is not the latest recorded stable deployment.",
+                             [prop_source] + target_sources))
+        inconsistent = (len(approvals) > 1 or len(rejections) > 1 or len(executed) > 1 or bool(malformed_exec) or
+                        (approvals and rejections) or
+                        (proposal["status"] == "pending" and bool(approvals or rejections or executed)) or
+                        (proposal["status"] == "approved" and bool(rejections or executed)) or
+                        (proposal["status"] == "rejected" and bool(approvals or executed)) or
+                        (proposal["status"] == "executed" and bool(rejections)) or
+                        any(a["actor"] != "human-reviewer" for a in approvals) or
+                        (bool(executed) and proposal["status"] != "executed"))
+        missing = ((proposal["status"] in ("approved", "executed") and not approvals) or
+                   (proposal["status"] == "rejected" and not rejections) or
+                   (proposal["status"] == "executed" and not executed))
+        checks.append(_check(f"audit-{pid}", "Approval and execution audit", "failed" if inconsistent or
+                             (proposal["status"] == "executed" and not executed) else
+                             "warning" if missing else "pass",
+                             "Audit conflicts with proposal state or contains duplicate decisions/executions." if inconsistent else
+                             "Expected decision or execution audit evidence is missing." if missing else
+                             "Proposal state and recorded decision/execution events agree.", sources))
+        if executed:
+            approval = approvals[0] if len(approvals) == 1 else None
+            ordered = bool(approval and approval["actor"] == "human-reviewer" and _time(approval["at"]) and
+                           all(_time(a["at"]) and _time(approval["at"]) < _time(a["at"]) for a in executed))
+            checks.append(_check(f"authorization-{pid}", "Human authorization before rollback",
+                                 "pass" if ordered else "failed",
+                                 "Human approval audit precedes rollback execution." if ordered else
+                                 "A prior human approval audit cannot be verified.", sources))
+            state_matches = bool(current and current["release"] == proposal["target_release"])
+            checks.append(_check(f"release-{pid}", "Executed release", "pass" if state_matches else "failed",
+                                 "The active release matches the executed rollback target." if state_matches else
+                                 "The active release differs from the executed rollback target or is missing.",
+                                 [prop_source] + ([current["source"]] if current else [])))
+        elif proposal["status"] == "executed":
+            checks.append(_check(f"authorization-{pid}", "Human authorization before rollback", "failed",
+                                 "Proposal is marked executed, but no execution audit can establish approval ordering.", sources))
+
+    proposal_ids = {p["id"] for p in proposals}
+    for event in audit:
+        if event["action"] not in ("proposal_approved", "proposal_rejected", "rollback_executed"):
+            continue
+        referenced = event["detail"].split(" -> ")[0]
+        if referenced not in proposal_ids:
+            checks.append(_check(f"orphan-audit-{event['id']}", "Orphan decision or execution audit", "failed",
+                                 f"Audit event {event['id']} references no proposal for this incident.",
+                                 [_source("audit", event["id"], ["at", "actor", "action", "detail"])]))
+
+    unresolved = [r for r in runs if r["status"] in ("running", "interrupted")]
+    incomplete = [r for r in runs if (r["status"] == "success" and r["outcome"] in (None, "incomplete", "needs_input"))
+                  or r["status"] == "failed"]
+    run_sources = [_source("agent_runs", r["id"], ["status", "outcome", "thread_id"])
+                   for r in unresolved + incomplete]
+    checks.append(_check("agent_runs", "Agent run completion", "warning" if unresolved or incomplete or not runs else "pass",
+                         f"{len(unresolved)} unresolved and {len(incomplete)} failed or completed-but-incomplete run(s)." if
+                         unresolved or incomplete else "No agent runs are recorded." if not runs else
+                         "No unresolved or incomplete agent runs are recorded.", run_sources))
+    if any(r["outcome"] == "rollback_executed" and r["status"] == "success" for r in runs) and not matching_executions:
+        checks.append(_check("run_outcome", "Recorded run outcome", "failed",
+                             "An agent run records rollback_executed, but no rollback execution audit exists.",
+                             [_source("agent_runs", r["id"], ["status", "outcome"])
+                              for r in runs if r["outcome"] == "rollback_executed"]))
+    if unresolved:
+        unknowns.append("Interrupted or running Cominty executions require remote reconciliation; local status alone cannot resolve them.")
+    unknowns.append("The sandbox has no code diff or independent payment-provider status; the timeout change remains a causal hypothesis.")
+    hypotheses = ([{"title": "Payment timeout regression", "status": "plausible_hypothesis",
+                    "detail": "The deployment changed the gateway timeout before failures. The recorded sequence supports this explanation, but causality is not independently proven.",
+                    "sources": timeline["sources"] + ([historical["source"]] if historical else [])}]
+                  if deployment and "timeout" in deployment["change_description"].lower() and historical else [])
+    findings = []
+    if any(p["id"] == "prop-a3349bb80a" for p in proposals) and timeline and timeline["elapsed_seconds"] == 24.8:
+        findings.append({"title": "Original agent timing discrepancy", "status": "documented_review_finding",
+                         "detail": "The preserved agent report says four seconds and its proposal says approximately 13 minutes. The recorded timestamps yield 24.8 seconds. This is a documented review finding, not automatic semantic verification.",
+                         "sources": timeline["sources"] + [{"document": "docs/LIVE_EXECUTION.md", "section": "Original timing errors preserved"}]})
+    overall = "failed" if any(c["status"] == "failed" for c in checks) else "warning" if any(
+        c["status"] == "warning" for c in checks) else "pass"
+    return {"incident_id": incident_id, "status": overall, "checks": checks, "timeline": timeline,
+            "metrics": metrics, "hypotheses": hypotheses, "unknowns": unknowns, "documented_findings": findings}
