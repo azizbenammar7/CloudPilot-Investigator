@@ -118,8 +118,7 @@ def verify_incident(incident_id="INC-1042"):
     metrics = {"pre_remediation": historical, "baseline": ({
         "error_rate_pct": historical["baseline_error_rate_pct"],
         "p95_latency_ms": historical["baseline_p95_latency_ms"], "source": historical["source"]}
-        if historical else None), "current": current,
-        "post_remediation": current if matching_executions and current else None}
+        if historical else None), "current": current, "post_remediation": None}
     if historical:
         checks.append(_check("historical_metrics", "Pre-remediation measurement", "pass",
                              "A timestamped metric log records the degraded sample and 24-hour baseline.",
@@ -136,30 +135,17 @@ def verify_incident(incident_id="INC-1042"):
                              "No parseable, timestamped pre-remediation metric log was found.",
                              [_lookup("logs", service_id=incident["service_id"])]))
         unknowns.append("Historical error rate and p95 latency are unavailable as structured measurements.")
-    if current and historical and matching_executions:
-        recovered = (current["error_rate_pct"] <= historical["baseline_error_rate_pct"] and
-                     current["p95_latency_ms"] <= historical["baseline_p95_latency_ms"] and
-                     current["status"] == "healthy" and incident["status"] == "resolved")
-        checks.append(_check("recovery", "Recorded recovery", "pass" if recovered else "failed",
-                             "Current service metrics meet the recorded baseline and the incident is resolved."
-                             if recovered else "Current metrics or incident state do not meet the recorded baseline.",
-                             [current["source"], historical["source"], incident_source]))
-    elif matching_executions:
-        checks.append(_check("recovery", "Recorded recovery", "warning",
-                             "Execution exists, but the baseline or current service record is missing.",
-                             [incident_source, _lookup("logs", service_id=incident["service_id"]),
-                              _lookup("service", id=incident["service_id"])]))
-
     if current:
         consistent = ((incident["status"] == "open" and current["status"] == "degraded" and not matching_executions) or
                       (incident["status"] == "resolved" and current["status"] == "healthy" and bool(matching_executions)))
         checks.append(_check("state_consistency", "Incident and service state",
                              "pass" if consistent else "failed",
-                             "Incident state, service state, and execution audit agree." if consistent else
+                             "Incident and service state match the presence of an execution row; audit integrity is checked separately." if consistent else
                              "Incident or service state conflicts with the recorded rollback execution.",
                              [incident_source, current["source"]] +
                              [_source("audit", a["id"], ["action", "detail"]) for a in matching_executions]))
 
+    verified_execution_ids = set()
     for proposal in proposals:
         pid = proposal["id"]
         prop_source = _source("proposals", pid, ["status", "target_release", "created_by"])
@@ -181,19 +167,39 @@ def verify_incident(incident_id="INC-1042"):
                         (proposal["status"] == "rejected" and bool(approvals or executed)) or
                         (proposal["status"] == "executed" and bool(rejections)) or
                         any(a["actor"] != "human-reviewer" for a in approvals) or
+                        any(a["actor"] != "human-reviewer" for a in rejections) or
                         (bool(executed) and proposal["status"] != "executed"))
         missing = ((proposal["status"] in ("approved", "executed") and not approvals) or
                    (proposal["status"] == "rejected" and not rejections) or
                    (proposal["status"] == "executed" and not executed))
-        checks.append(_check(f"audit-{pid}", "Approval and execution audit", "failed" if inconsistent or
-                             (proposal["status"] == "executed" and not executed) else
-                             "warning" if missing else "pass",
+        created_at, updated_at = _time(proposal["created_at"]), _time(proposal["updated_at"])
+        event_times = [_time(a["at"]) for a in approvals + rejections + executed + malformed_exec]
+        now_utc = datetime.now(timezone.utc)
+        invalid_times = (not created_at or not updated_at or updated_at < created_at or
+                         created_at > now_utc or updated_at > now_utc or
+                         any(not at or at < created_at or at > now_utc for at in event_times))
+        if approvals and executed and len(approvals) == 1:
+            approved_at = _time(approvals[0]["at"])
+            invalid_times = invalid_times or any(not _time(a["at"]) or
+                                                 (approved_at and _time(a["at"]) <= approved_at)
+                                                 for a in executed)
+        audit_valid = not (inconsistent or missing or invalid_times)
+        if missing:
+            if proposal["status"] in ("approved", "executed") and not approvals:
+                sources.append(_lookup("audit", action="proposal_approved", detail=pid))
+            if proposal["status"] == "rejected" and not rejections:
+                sources.append(_lookup("audit", action="proposal_rejected", detail=pid))
+            if proposal["status"] == "executed" and not executed:
+                sources.append(_lookup("audit", action="rollback_executed", detail=f"{pid} -> {proposal['target_release']}"))
+        checks.append(_check(f"audit-{pid}", "Approval and execution audit", "pass" if audit_valid else "failed",
                              "Audit conflicts with proposal state or contains duplicate decisions/executions." if inconsistent else
                              "Expected decision or execution audit evidence is missing." if missing else
+                             "Decision or execution timestamps are invalid or out of order." if invalid_times else
                              "Proposal state and recorded decision/execution events agree.", sources))
         if executed:
             approval = approvals[0] if len(approvals) == 1 else None
-            ordered = bool(approval and approval["actor"] == "human-reviewer" and _time(approval["at"]) and
+            ordered = bool(audit_valid and proposal["status"] == "executed" and len(executed) == 1 and
+                           approval and approval["actor"] == "human-reviewer" and _time(approval["at"]) and
                            all(_time(a["at"]) and _time(approval["at"]) < _time(a["at"]) for a in executed))
             checks.append(_check(f"authorization-{pid}", "Human authorization before rollback",
                                  "pass" if ordered else "failed",
@@ -204,9 +210,34 @@ def verify_incident(incident_id="INC-1042"):
                                  "The active release matches the executed rollback target." if state_matches else
                                  "The active release differs from the executed rollback target or is missing.",
                                  [prop_source] + ([current["source"]] if current else [])))
+            if ordered and target_valid and state_matches:
+                verified_execution_ids.add(pid)
         elif proposal["status"] == "executed":
             checks.append(_check(f"authorization-{pid}", "Human authorization before rollback", "failed",
                                  "Proposal is marked executed, but no execution audit can establish approval ordering.", sources))
+
+    if matching_executions:
+        execution_verified = len(matching_executions) == 1 and len(verified_execution_ids) == 1
+        if execution_verified and current:
+            metrics["post_remediation"] = current
+        recovery_sources = [incident_source] + [_source("audit", a["id"], ["at", "action", "detail"])
+                                                for a in matching_executions]
+        if current and historical:
+            recovered = (current["error_rate_pct"] <= historical["baseline_error_rate_pct"] and
+                         current["p95_latency_ms"] <= historical["baseline_p95_latency_ms"] and
+                         current["status"] == "healthy" and incident["status"] == "resolved")
+            checks.append(_check("recovery", "Current recovery state", "pass" if recovered and execution_verified else "failed",
+                                 "Current service row meets the recorded baseline with a verified execution audit." if
+                                 recovered and execution_verified else
+                                 "Current metrics, incident state, or execution integrity do not support verified recovery.",
+                                 recovery_sources + [current["source"], historical["source"]]))
+        else:
+            checks.append(_check("recovery", "Current recovery state", "failed" if not execution_verified else "warning",
+                                 "Execution integrity failed and a baseline or current service record is missing." if
+                                 not execution_verified else
+                                 "Execution exists, but the baseline or current service record is missing.",
+                                 recovery_sources + [_lookup("logs", service_id=incident["service_id"]),
+                                                     _lookup("service", id=incident["service_id"])]))
 
     proposal_ids = {p["id"] for p in proposals}
     for event in audit:

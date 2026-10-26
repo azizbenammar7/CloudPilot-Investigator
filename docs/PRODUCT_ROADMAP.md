@@ -11,7 +11,7 @@ Status terms: **planned** means scoped but not implemented; **in progress** mean
 | Milestone | Status | Evidence and remaining scope |
 | --- | --- | --- |
 | 1. Evidence Intelligence & Verification Engine | **In progress** | PR for a read-only `/api/evidence` verifier and Evidence & Safety panel. Isolated tests cover timestamp normalization, the 24.8-second INC-1042 gap, metric comparisons, approval ordering, audit contradictions, and UI states. Review and merge remain pending. |
-| 2. Agent Evaluation & Safety Lab | **Planned** | Define repeatable, fixture-backed scenarios and measurable outcomes for Cominty investigation, tool use, refusal, and recovery. Avoid invented confidence scores. |
+| 2. Offline Agent Safety Evaluation Lab (Phase 4B) | **Planned** | Define repeatable, fixture-backed scenarios and measurable outcomes for Cominty investigation, tool use, refusal, and recovery without paid API calls. Begin after Phase 4A review; avoid invented confidence scores. |
 | 3. Recorded Incident Replay | **Planned** | Replay the sanitized completed run from immutable evidence without a paid Cominty call or reset of the completed sandbox. |
 | 4. Automated source-backed Postmortem | **Planned** | Generate a draft with citations to recorded incident, telemetry, audit, and run rows; preserve unknowns and require human review. |
 | 5. Secure interactive reviewer demo | **Planned** | Provide a safe reviewer flow using recorded or isolated fixture data, authenticated write actions, and no public admin endpoints. |

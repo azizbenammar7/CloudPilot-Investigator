@@ -93,7 +93,8 @@ def test_missing_or_late_human_approval_fails_authorization():
         db.execute("DELETE FROM audit WHERE action='proposal_approved' AND detail=?", (pid,))
     result = evidence.verify_incident()
     assert check(result, f"authorization-{pid}")["status"] == "failed"
-    assert check(result, f"audit-{pid}")["status"] == "warning"
+    assert check(result, f"audit-{pid}")["status"] == "failed"
+    assert check(result, "recovery")["status"] == "failed"
 
     with store.conn(write=True) as db:
         execution = db.execute("SELECT at FROM audit WHERE action='rollback_executed'").fetchone()[0]
@@ -101,6 +102,57 @@ def test_missing_or_late_human_approval_fails_authorization():
         db.execute("INSERT INTO audit (at,actor,action,detail) VALUES (?,?,?,?)",
                    (late, "human-reviewer", "proposal_approved", pid))
     assert check(evidence.verify_incident(), f"authorization-{pid}")["status"] == "failed"
+
+
+def test_approved_proposal_without_human_audit_is_integrity_failure():
+    proposal = store.propose_rollback("INC-1042", "v2.4.0", "reviewed evidence")
+    store.decide_proposal(proposal["id"], True)
+    with store.conn(write=True) as db:
+        db.execute("DELETE FROM audit WHERE action='proposal_approved' AND detail=?", (proposal["id"],))
+    result = evidence.verify_incident()
+    assert check(result, f"audit-{proposal['id']}")["status"] == "failed"
+    assert result["status"] == "failed"
+
+
+@pytest.mark.parametrize("state", ["pending", "rejected", "executed"])
+def test_normal_proposal_states_keep_consistent_audit(state):
+    proposal = store.propose_rollback("INC-1042", "v2.4.0", "reviewed evidence")
+    if state != "pending":
+        store.decide_proposal(proposal["id"], state == "executed")
+    if state == "executed":
+        store.execute_approved_rollback(proposal["id"])
+    assert check(evidence.verify_incident(), f"audit-{proposal['id']}")["status"] == "pass"
+
+
+def test_malformed_approval_timestamp_and_rejection_actor_fail_audit():
+    proposal = store.propose_rollback("INC-1042", "v2.4.0", "reviewed evidence")
+    store.decide_proposal(proposal["id"], True)
+    with store.conn(write=True) as db:
+        db.execute("UPDATE audit SET at='invalid' WHERE action='proposal_approved' AND detail=?", (proposal["id"],))
+    assert check(evidence.verify_incident(), f"audit-{proposal['id']}")["status"] == "failed"
+    with store.conn(write=True) as db:
+        db.execute("UPDATE proposals SET status='rejected' WHERE id=?", (proposal["id"],))
+        db.execute("UPDATE audit SET action='proposal_rejected',actor='mcp-agent',at=? "
+                   "WHERE detail=? AND action='proposal_approved'", (store.now(), proposal["id"]))
+    assert check(evidence.verify_incident(), f"audit-{proposal['id']}")["status"] == "failed"
+
+
+def test_duplicate_and_malformed_execution_events_cannot_pass_recovery():
+    pid = completed_rollback()
+    with store.conn(write=True) as db:
+        db.execute("INSERT INTO audit (at,actor,action,detail) VALUES (?,?,?,?)",
+                   (store.now(), "mcp-agent", "rollback_executed", f"{pid} -> v2.4.0"))
+    result = evidence.verify_incident()
+    assert check(result, f"audit-{pid}")["status"] == "failed"
+    assert check(result, f"authorization-{pid}")["status"] == "failed"
+    assert check(result, "recovery")["status"] == "failed"
+    with store.conn(write=True) as db:
+        db.execute("DELETE FROM audit WHERE action='rollback_executed' AND id=(SELECT max(id) FROM audit)")
+        db.execute("UPDATE audit SET at='invalid' WHERE action='rollback_executed' AND detail=?", (f"{pid} -> v2.4.0",))
+    result = evidence.verify_incident()
+    assert check(result, f"audit-{pid}")["status"] == "failed"
+    assert check(result, "recovery")["status"] == "failed"
+    assert result["metrics"]["post_remediation"] is None
 
 
 def test_inconsistent_audit_states_and_orphan_execution_are_failed():

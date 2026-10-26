@@ -57,7 +57,10 @@ def health():
 def dashboard():
     latest = store.latest_agent_run()
     if latest:
-        latest.pop("cost")  # billing data stays off this unauthenticated route; run responses (admin) carry it
+        # The public preview carries only status needed to avoid unsafe duplicate runs.
+        # Full agent prose, tool trace, questions and usage require reviewer access.
+        latest = {key: latest[key] for key in ("id", "thread_id", "kind", "status", "outcome", "created_at")}
+        latest.update(summary="", trace=[], questions=[], error=None, message_id=None)
     return {"incident":store.get_incident(), "service":store.get_service(), "metrics":store.get_metrics(),
             "logs":store.get_logs(), "deployments":store.get_deployments(),
             "proposals":store.get_proposals(), "audit":store.audit_log(),

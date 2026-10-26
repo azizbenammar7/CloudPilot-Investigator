@@ -95,7 +95,7 @@ def test_successful_run_is_persisted_and_continuable(client,monkeypatch):
     r=client.post("/api/investigations",headers=TOKEN)
     assert r.status_code == 200
     assert r.json()["thread_id"] == "thread-abc"
-    latest=client.get("/api/dashboard").json()["latest_run"]
+    latest=client.get("/api/agent-runs",headers=TOKEN).json()["runs"][-1]
     # The running and success phases of one call are a single trace entry.
     assert latest["status"] == "success" and [t["detail"] for t in latest["trace"]] == ["ok"]
     assert client.post("/api/investigations/thread-abc/continue",headers=TOKEN).status_code == 200
@@ -317,9 +317,10 @@ def test_run_records_message_id_and_reported_cost(client,monkeypatch):
     assert (body["message_id"],body["cost"]) == (MESSAGE_ID,cost)
     assert (latest["message_id"],latest["cost"]) == (MESSAGE_ID,cost)
     assert [t["kind"] for t in latest["trace"]] == ["tool"]
-    # Billing data stays off the unauthenticated dashboard; the admin-gated run response carries it.
+    # The unauthenticated dashboard carries status only; the admin-gated run response carries details.
     public=client.get("/api/dashboard").json()["latest_run"]
-    assert public["message_id"] == MESSAGE_ID and "cost" not in public
+    assert public["message_id"] is None and "cost" not in public
+    assert public["trace"] == [] and public["summary"] == ""
 
 
 def test_client_has_an_explicit_timeout(client,monkeypatch):

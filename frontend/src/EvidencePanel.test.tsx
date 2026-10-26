@@ -28,7 +28,7 @@ describe('Evidence & Safety panel', () => {
     expect(within(panel).getByText('v2.4.1 deployed before the recorded incident start.')).toBeTruthy();
     expect(within(panel).getByText('Human authorization before rollback')).toBeTruthy();
     expect(within(panel).getByText('Before remediation')).toBeTruthy();
-    expect(within(panel).getByText('Current service state')).toBeTruthy();
+    expect(within(panel).getByText('Current post-rollback service state')).toBeTruthy();
     expect(within(panel).getByText(/Recorded rollback execution/)).toBeTruthy();
     expect(within(panel).getByText('Plausible hypothesis')).toBeTruthy();
     expect(within(panel).getByText('Documented review finding')).toBeTruthy();
@@ -62,5 +62,13 @@ describe('Evidence & Safety panel', () => {
     expect(screen.getByText('Current service state')).toBeTruthy();
     expect(screen.getByText(/No rollback execution is recorded/)).toBeTruthy();
     expect(screen.queryByText(/Recorded rollback execution/)).toBeNull();
+  });
+
+  it('separates passing record checks from a documented agent inaccuracy', () => {
+    render(<EvidencePanel evidence={{...verified,status:'pass'}} loading={false} error=""/>);
+    expect(screen.getByText('Record checks pass')).toBeTruthy();
+    expect(screen.getByText('Documented agent inaccuracy')).toBeTruthy();
+    expect(screen.getByText(/Passing record checks do not verify every agent claim/)).toBeTruthy();
+    expect(screen.queryByText('All claims verified')).toBeNull();
   });
 });
