@@ -5,10 +5,11 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Header, Depends
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import evidence, store
+from . import evidence, replay, store
 
 log = logging.getLogger("cloudpilot")
 # One agent run at a time: protects Cominty credits from double clicks and keeps runs ordered.
@@ -76,6 +77,24 @@ def agent_runs():
 def verified_evidence():
     # Only structured record checks are public. Run summaries, traces and costs stay on the protected route.
     return evidence.verify_incident()
+
+
+@app.get("/api/recorded-replay", dependencies=[Depends(require_admin)])
+def recorded_replay():
+    # The committed sanitized export is the only source. No private sandbox or Cominty access.
+    return replay.build_replay()
+
+
+@app.get("/api/recorded-postmortem.md", dependencies=[Depends(require_admin)])
+def recorded_postmortem_markdown():
+    return PlainTextResponse(replay.markdown_report(), headers={"Content-Disposition":
+        'attachment; filename="INC-1042-postmortem.md"'})
+
+
+@app.get("/api/recorded-postmortem.html", dependencies=[Depends(require_admin)])
+def recorded_postmortem_html():
+    return HTMLResponse(replay.html_report(), headers={"Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"})
 
 
 @app.post("/api/proposals/{proposal_id}/decision", dependencies=[Depends(require_admin)])

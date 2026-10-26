@@ -25,6 +25,28 @@ const dashboard = (latest:unknown = null, proposals:ReturnType<typeof proposal>[
 });
 
 describe('incident command', () => {
+  it('navigates four workspaces without starting Cominty or changing approvals', async () => {
+    const fetchMock = vi.fn(async (path:string,_options?:RequestInit) => path === '/api/dashboard' ? reply(dashboard()) :
+      path === '/api/health' ? reply({agent_configured:false}) :
+      path === '/api/evidence' ? reply({detail:'not configured'},503) :
+      path === '/api/recorded-replay' ? reply({scope:'recorded',snapshot_sha256:'abc',events:[],comparison:{before:{release:'v2.4.1',error_rate_pct:38,p95_ms:4800,source:'logs'},after:{release:'v2.4.0',error_rate_pct:0.3,p95_ms:720,source:'snapshot'}},limitations:[]}) :
+      reply({agent_configured:false}));
+    vi.stubGlobal('fetch',fetchMock);
+    render(<App/>);
+    await screen.findByText('Checkout failures after release');
+    const nav = screen.getByRole('navigation',{name:'Workspace'});
+    expect(nav.querySelectorAll('button')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button',{name:'Incident Replay'}));
+    await screen.findByRole('heading',{name:'Incident Replay'});
+    expect(screen.queryByRole('button',{name:/Start AI investigation/})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Safety & Evaluations'}));
+    await screen.findByRole('heading',{name:'Safety & Evaluations'});
+    fireEvent.click(screen.getByRole('button',{name:'Postmortem'}));
+    await screen.findByRole('heading',{name:'Incident Postmortem'});
+    fireEvent.click(screen.getByRole('button',{name:'Incident Command'}));
+    expect(screen.getByRole('button',{name:/Start AI investigation/})).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([,options]) => !options?.method)).toBe(true);
+  });
   it('shows every trace entry and authenticated run usage without truncating the timeline', async () => {
     const trace = Array.from({length:10},(_,index) => ({kind:'tool',name:`Tool ${index + 1}`,status:index === 9 ? 'error' : 'success',detail:`Result ${index + 1}`,event_ids:[`event-${index}`]}));
     const first = run(1,'success','proposal_pending',trace);
