@@ -1,4 +1,6 @@
-# Ready-to-use Codex prompts (sequential)
+# Historical Codex prompts
+
+These prompts document the original implementation plan and are **not** the current project status. The real Cominty investigation and same-thread rollback continuation completed on October 25, 2026; see [live execution](LIVE_EXECUTION.md) and the [final engineering review](FINAL_REVIEW.md). Do not rerun the completed sandbox to follow these prompts.
 
 ## Task 1 — Review and run the repository
 
