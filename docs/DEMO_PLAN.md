@@ -1,5 +1,7 @@
 # Final demo video — recorded execution storyboard
 
+Phase 4C adds an implemented **Incident Replay** view and **Postmortem** view on the feature branch. In the local reviewer app, enter the admin token in Incident Command, open Replay, and select the audit-backed steps below. Show the provenance badge and source pointers; the SDK parent trace does not enumerate nested MCP calls. Use the before/after card as a comparison of recorded simulated telemetry and final snapshot, not a live measurement. Open Postmortem to show the source-backed report and Markdown/HTML downloads. Browser print can save PDF. These views read the committed sanitized export and do not trigger a paid run. Desktop/mobile captures for this branch are in `docs/screenshots/` once reviewed.
+
 Target a **2–3-minute video** for the Cominty AI Engineer Internship Agent-Native Product Challenge. This is a narrated replay of the **completed October 25, 2026 execution**. Put a small, persistent caption on screen: **“Recorded real Cominty execution; simulated SQLite infrastructure.”** Do not reset the completed sandbox, make another paid request, or imply that the agent is running at playback time.
 
 ## Storyboard (2:40 target)
