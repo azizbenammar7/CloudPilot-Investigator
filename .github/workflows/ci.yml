@@ -23,7 +23,7 @@ jobs:
           python -m pip install pip-audit==2.10.1
           pip-audit
   frontend-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,8 +39,6 @@ jobs:
         run: |
           cd frontend && npm run build:demo
           cd .. && python3 scripts/audit_public_demo.py
-      - name: Install browser for static demo tests
-        run: cd frontend && npx playwright install --with-deps chromium
       - name: Browser security, navigation, downloads, responsive and accessibility checks
         run: cd frontend && npx playwright test --config demo/playwright.config.ts
       - name: Audit production JavaScript dependencies

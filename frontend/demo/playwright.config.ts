@@ -6,7 +6,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173',
     browserName: 'chromium',
-    channel: process.env.CI ? undefined : 'chrome',
+    channel: 'chrome',
   },
   webServer: {
     command: 'python3 serve.py 4173',
