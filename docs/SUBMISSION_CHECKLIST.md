@@ -7,7 +7,7 @@ Source: the original Cominty Recruitment invitation received October 23, 2026 fo
 | Cominty-powered agent functionality | **Complete** | Two persisted real SDK messages in one thread; MCP calls and outcomes in [live evidence](LIVE_EXECUTION.md). |
 | Functional application proof of concept | **Complete locally** | React, FastAPI, authenticated MCP, human approval, simulated rollback and recovery; [README](../README.md). |
 | 2–3-minute video showing the app in action | **To record** | Use the exact [storyboard, script and checklist](DEMO_PLAN.md) with the captured evidence. Label the footage as a replay; do not spend credits again. |
-| Working demo/application link | **Needs decision** | The application currently runs locally. Arrange safe reviewer access if feasible, or ask Cominty whether a recorded demo plus repository link satisfies this item. Do not expose the local admin API or secrets to make a link. |
+| Working demo/application link | **Static demo prepared; publication pending** | [Phase 4D](PHASE_4D.md) builds a safe interactive recorded replay for static hosting. It is not a live agent application; a public URL requires separate approval and deployment. The original invitation does not explicitly require hosting the operational backend. |
 | Brief use-case, integration and capabilities explanation | **Drafted** | Use the short description below and link [README](../README.md). |
 | Submission by November 7, 2026 | **Pending** | Reply to the original invitation email with the reviewed video URL, application/demo URL, repository PR or final `main` URL after approval, and short description. |
 

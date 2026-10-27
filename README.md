@@ -4,7 +4,7 @@ CloudPilot Investigator is an agent-native incident response prototype built for
 
 The first complete workflow ran on October 25, 2026 with real Cominty `chat.start` and `chat.send` requests and real MCP calls. The service and rollback are **simulated state in SQLite**; no production cloud resource was changed. The [sanitized execution record](docs/LIVE_EXECUTION.md) links to the evidence and distinguishes observed facts from agent interpretation.
 
-The [product roadmap](docs/PRODUCT_ROADMAP.md) separates verified challenge milestones from later work. [Phase 4A](docs/PHASE_4A.md) and the [Phase 4B offline safety evaluation](docs/SAFETY_EVALUATION.md) are merged. Phase 4C adds a read-only recorded replay, source-backed postmortem and four-view reviewer workspace; it is under review in this branch.
+The [product roadmap](docs/PRODUCT_ROADMAP.md) separates verified challenge milestones from later work. Phases [4A](docs/PHASE_4A.md), [4B](docs/SAFETY_EVALUATION.md) and [4C](docs/PHASE_4C.md) are merged. Phase 4D adds a separate [static reviewer demo](docs/PHASE_4D.md), prepared for review and publication approval.
 
 ![Recovered CloudPilot dashboard](docs/evidence/screenshots/05-recovered-service.jpg)
 
@@ -29,6 +29,8 @@ flowchart LR
 The FastAPI backend and MCP server share one absolute `CLOUDPILOT_DB_PATH`. The public tunnel forwards to the loopback MCP service, not the admin API. The browser sends human approval to FastAPI; approval is not an MCP tool.
 
 The **Incident Replay** and **Postmortem** views use only the committed [sanitized export](docs/evidence/live-execution.json). Their authenticated GET endpoints do not read the current sandbox or call Cominty. Open **Incident Command**, enter a reviewer token, then select either view. Replay offers step selection, previous/next navigation, source pointers and a recorded before/after comparison. The postmortem provides Markdown and printable HTML downloads; the browser's print dialog can save the HTML as PDF. See the [Phase 4C evidence guide](docs/PHASE_4C.md) for provenance and limits.
+
+The **Phase 4D public reviewer mode** is a separate static build under `frontend/demo`. It needs no admin token, cannot reach the operational backend or MCP server, and offers four recorded views plus pre-generated Markdown, HTML and PDF reports. Its [security disclosure](docs/PHASE_4D_SECURITY.md) describes the allowlisted public data and browser checks. It has not been deployed.
 
 | Layer | Implementation |
 | --- | --- |
@@ -97,9 +99,9 @@ Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's m
 
 ## Validation and delivery
 
-The Phase 4C branch runs backend pytest, frontend Vitest and a production build; see its PR checks for the final results. GitHub Actions also runs the offline safety evaluation and Python/production JavaScript dependency audits. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
+GitHub Actions runs backend pytest, frontend Vitest and production builds, the offline safety evaluation, dependency audits, and Phase 4D static browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
 
-The [demo storyboard and narration](docs/DEMO_PLAN.md) use the recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the requirements in the original Cominty recruitment invitation. The video and a reviewer-accessible working application link still need to be prepared before submission; this repository is the source and evidence package.
+The [demo storyboard and narration](docs/DEMO_PLAN.md) use the recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the requirements in the original Cominty recruitment invitation. The static reviewer link and updated video await separate publication work; this repository is the source and evidence package.
 
 ## Limits and next improvements
 

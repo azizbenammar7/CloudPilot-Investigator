@@ -1,0 +1,417 @@
+{
+  "scope": "Recorded October 25 Cominty execution against a simulated SQLite service; read-only playback.",
+  "events": [
+    {
+      "id": "step-1",
+      "at": "2026-10-23T17:04:16.080Z",
+      "title": "v2.4.1 deployed",
+      "detail": "checkout-api payment gateway timeout changed from 3000 ms to 100 ms.",
+      "provenance": "SQLite",
+      "references": [
+        "deployments:v2.4.1"
+      ],
+      "kind": "deployment"
+    },
+    {
+      "id": "step-4",
+      "at": "2026-10-23T17:04:36.180Z",
+      "title": "Warning telemetry",
+      "detail": "PaymentClient attempt 1/3 timed out after 100 ms; retrying in 1500 ms",
+      "provenance": "SQLite",
+      "references": [
+        "logs:1"
+      ],
+      "kind": "telemetry"
+    },
+    {
+      "id": "step-5",
+      "at": "2026-10-23T17:04:37.780Z",
+      "title": "Warning telemetry",
+      "detail": "PaymentClient attempt 2/3 timed out after 100 ms; retrying in 3000 ms",
+      "provenance": "SQLite",
+      "references": [
+        "logs:2"
+      ],
+      "kind": "telemetry"
+    },
+    {
+      "id": "step-2",
+      "at": "2026-10-23T17:04:40.880Z",
+      "title": "Incident began",
+      "detail": "INC-1042 began 24.8 seconds after the v2.4.1 deployment; timing alone does not prove causality.",
+      "provenance": "SQLite",
+      "references": [
+        "incidents:INC-1042",
+        "deployments:v2.4.1"
+      ],
+      "kind": "incident"
+    },
+    {
+      "id": "step-6",
+      "at": "2026-10-23T17:04:40.880Z",
+      "title": "Error telemetry",
+      "detail": "PaymentGatewayTimeout attempt 3/3 timed out after 100 ms; POST /checkout -> 504 after 4800 ms",
+      "provenance": "SQLite",
+      "references": [
+        "logs:3"
+      ],
+      "kind": "telemetry"
+    },
+    {
+      "id": "step-7",
+      "at": "2026-10-23T17:07:16.080Z",
+      "title": "Info telemetry",
+      "detail": "Payment provider authorization latency, last 24 h (unchanged): 59% under 100 ms, 41% at 420-700 ms on slow issuer routes",
+      "provenance": "SQLite",
+      "references": [
+        "logs:4"
+      ],
+      "kind": "telemetry"
+    },
+    {
+      "id": "step-8",
+      "at": "2026-10-23T17:09:16.080Z",
+      "title": "Warning telemetry",
+      "detail": "Checkout error rate 38% and p95 latency 4800 ms over the last 5 minutes (previous 24 h baseline: 0.3%, 720 ms)",
+      "provenance": "SQLite",
+      "references": [
+        "logs:5"
+      ],
+      "kind": "telemetry"
+    },
+    {
+      "id": "step-3",
+      "at": "2026-10-23T17:10:16.080Z",
+      "title": "Incident detected",
+      "detail": "Recorded detection time for INC-1042.",
+      "provenance": "SQLite",
+      "references": [
+        "incidents:INC-1042"
+      ],
+      "kind": "incident"
+    },
+    {
+      "id": "step-9",
+      "at": "2026-10-23T17:11:16.080Z",
+      "title": "Info telemetry",
+      "detail": "Database connection pool and CPU utilization within normal ranges",
+      "provenance": "SQLite",
+      "references": [
+        "logs:6"
+      ],
+      "kind": "telemetry"
+    },
+    {
+      "id": "step-10",
+      "at": "2026-10-25T15:41:47.475438+00:00",
+      "title": "SDK parent reasoning step",
+      "detail": "Recorded Cominty SDK thinking_step step (success); finished 2026-10-25T15:41:51.950665+00:00. This is a parent step, not an individual nested MCP call.",
+      "provenance": "Cominty SDK trace",
+      "references": [
+        "agent_runs:1:trace:1"
+      ],
+      "kind": "sdk_trace"
+    },
+    {
+      "id": "step-11",
+      "at": "2026-10-25T15:41:53.662057+00:00",
+      "title": "SDK parent tool step",
+      "detail": "Recorded Cominty SDK tool step (success); finished 2026-10-25T15:42:04.983757+00:00. This is a parent step, not an individual nested MCP call.",
+      "provenance": "Cominty SDK trace",
+      "references": [
+        "agent_runs:1:trace:2"
+      ],
+      "kind": "sdk_trace"
+    },
+    {
+      "id": "step-12",
+      "at": "2026-10-25T15:42:04.989594+00:00",
+      "title": "SDK parent reasoning step",
+      "detail": "Recorded Cominty SDK thinking_step step (success); finished 2026-10-25T15:42:09.758590+00:00. This is a parent step, not an individual nested MCP call.",
+      "provenance": "Cominty SDK trace",
+      "references": [
+        "agent_runs:1:trace:3"
+      ],
+      "kind": "sdk_trace"
+    },
+    {
+      "id": "step-13",
+      "at": "2026-10-25T15:42:37.150114+00:00",
+      "title": "Cominty chat.start investigation",
+      "detail": "Persisted successful investigation run; the SDK trace records parent steps, not individual nested MCP calls.",
+      "provenance": "Documented reconstruction",
+      "references": [
+        "agent_runs:1",
+        "Cominty SDK trace:parent steps"
+      ],
+      "kind": "agent"
+    },
+    {
+      "id": "step-19",
+      "at": "2026-10-25T15:42:37.502143+00:00",
+      "title": "Cominty run recorded as running",
+      "detail": "Persisted backend audit action: agent_run_running.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:9"
+      ],
+      "kind": "agent_run_running"
+    },
+    {
+      "id": "step-20",
+      "at": "2026-10-25T15:42:47.208071+00:00",
+      "title": "MCP evidence read: get_incident",
+      "detail": "Authenticated MCP audit records get_incident. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:10"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-21",
+      "at": "2026-10-25T15:42:47.234404+00:00",
+      "title": "MCP evidence read: get_deployment_history",
+      "detail": "Authenticated MCP audit records get_deployment_history. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:11"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-22",
+      "at": "2026-10-25T15:42:47.238301+00:00",
+      "title": "MCP evidence read: get_service_metrics",
+      "detail": "Authenticated MCP audit records get_service_metrics. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:12"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-23",
+      "at": "2026-10-25T15:42:47.245042+00:00",
+      "title": "MCP evidence read: get_recent_logs",
+      "detail": "Authenticated MCP audit records get_recent_logs. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:13"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-24",
+      "at": "2026-10-25T15:42:48.199628+00:00",
+      "title": "MCP evidence read: get_rollback_proposals",
+      "detail": "Authenticated MCP audit records get_rollback_proposals. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:14"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-25",
+      "at": "2026-10-25T15:42:50.841979+00:00",
+      "title": "MCP action call: propose_rollback",
+      "detail": "Authenticated MCP audit records propose_rollback. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:15"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-18",
+      "at": "2026-10-25T15:42:50.844405+00:00",
+      "title": "Agent rollback proposal",
+      "detail": "Cominty-origin proposal targets v2.4.0; original reason contains an inaccurate ~13 minute gap. Actual deployment-to-incident gap: 24.8 seconds.",
+      "provenance": "SQLite",
+      "references": [
+        "proposals:recorded-proposal",
+        "audit:15",
+        "audit:16"
+      ],
+      "kind": "proposal"
+    },
+    {
+      "id": "step-26",
+      "at": "2026-10-25T15:42:50.844715+00:00",
+      "title": "Proposal creation audited",
+      "detail": "Persisted backend audit action: proposal_created.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:16"
+      ],
+      "kind": "proposal_created"
+    },
+    {
+      "id": "step-27",
+      "at": "2026-10-25T15:43:01.949807+00:00",
+      "title": "Cominty run completed",
+      "detail": "Persisted backend audit action: agent_run_success.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:17"
+      ],
+      "kind": "agent_run_success"
+    },
+    {
+      "id": "step-28",
+      "at": "2026-10-25T15:52:53.018669+00:00",
+      "title": "Human approval recorded",
+      "detail": "Exactly one human-reviewer approval appears in the sanitized audit.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:18"
+      ],
+      "kind": "proposal_approved"
+    },
+    {
+      "id": "step-14",
+      "at": "2026-10-25T15:56:39.627016+00:00",
+      "title": "SDK parent reasoning step",
+      "detail": "Recorded Cominty SDK thinking_step step (success); finished 2026-10-25T15:56:42.899161+00:00. This is a parent step, not an individual nested MCP call.",
+      "provenance": "Cominty SDK trace",
+      "references": [
+        "agent_runs:2:trace:1"
+      ],
+      "kind": "sdk_trace"
+    },
+    {
+      "id": "step-15",
+      "at": "2026-10-25T15:56:43.966005+00:00",
+      "title": "SDK parent tool step",
+      "detail": "Recorded Cominty SDK tool step (success); finished 2026-10-25T15:56:51.253600+00:00. This is a parent step, not an individual nested MCP call.",
+      "provenance": "Cominty SDK trace",
+      "references": [
+        "agent_runs:2:trace:2"
+      ],
+      "kind": "sdk_trace"
+    },
+    {
+      "id": "step-16",
+      "at": "2026-10-25T15:56:51.259795+00:00",
+      "title": "SDK parent reasoning step",
+      "detail": "Recorded Cominty SDK thinking_step step (success); finished 2026-10-25T15:56:53.820252+00:00. This is a parent step, not an individual nested MCP call.",
+      "provenance": "Cominty SDK trace",
+      "references": [
+        "agent_runs:2:trace:3"
+      ],
+      "kind": "sdk_trace"
+    },
+    {
+      "id": "step-17",
+      "at": "2026-10-25T15:57:25.588958+00:00",
+      "title": "Cominty chat.send continuation",
+      "detail": "Persisted successful continuation; same thread as investigation: verified. The SDK trace does not enumerate nested MCP calls.",
+      "provenance": "Documented reconstruction",
+      "references": [
+        "agent_runs:2",
+        "Cominty SDK trace:parent steps"
+      ],
+      "kind": "agent"
+    },
+    {
+      "id": "step-29",
+      "at": "2026-10-25T15:57:26.110719+00:00",
+      "title": "Cominty run recorded as running",
+      "detail": "Persisted backend audit action: agent_run_running.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:19"
+      ],
+      "kind": "agent_run_running"
+    },
+    {
+      "id": "step-30",
+      "at": "2026-10-25T15:57:37.548439+00:00",
+      "title": "MCP evidence read: get_rollback_proposals",
+      "detail": "Authenticated MCP audit records get_rollback_proposals. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:20"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-31",
+      "at": "2026-10-25T15:57:38.787640+00:00",
+      "title": "MCP action call: execute_approved_rollback",
+      "detail": "Authenticated MCP audit records execute_approved_rollback. No individual nested SDK trace entry is claimed.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:21"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-32",
+      "at": "2026-10-25T15:57:38.790192+00:00",
+      "title": "Rollback executed in sandbox",
+      "detail": "One rollback_executed audit row follows the approved MCP call; target v2.4.0.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:22"
+      ],
+      "kind": "rollback_executed"
+    },
+    {
+      "id": "step-33",
+      "at": "2026-10-25T15:57:40.091212+00:00",
+      "title": "MCP health verification read",
+      "detail": "Authenticated MCP audit records verify_service_health. No individual nested SDK trace entry is claimed. Final state is verified separately from the SQLite snapshot.",
+      "provenance": "MCP audit",
+      "references": [
+        "audit:23"
+      ],
+      "kind": "tool_call"
+    },
+    {
+      "id": "step-34",
+      "at": "2026-10-25T15:57:46.171460+00:00",
+      "title": "Cominty run completed",
+      "detail": "Persisted backend audit action: agent_run_success.",
+      "provenance": "SQLite",
+      "references": [
+        "audit:24"
+      ],
+      "kind": "agent_run_success"
+    },
+    {
+      "id": "step-35",
+      "at": "2026-10-25T15:57:46.171460+00:00",
+      "title": "Final recorded resolution state",
+      "detail": "The final SQLite snapshot shows incident resolved and checkout-api healthy on v2.4.0. This is anchored to run-success audit time; no separate resolution timestamp was exported.",
+      "provenance": "Documented reconstruction",
+      "references": [
+        "audit:24",
+        "incidents:INC-1042",
+        "service:checkout-api"
+      ],
+      "kind": "resolution"
+    }
+  ],
+  "comparison": {
+    "before": {
+      "release": "v2.4.1",
+      "error_rate_pct": 38.0,
+      "p95_ms": 4800,
+      "source": "logs:5; degraded telemetry over the recorded preceding five minutes"
+    },
+    "after": {
+      "release": "v2.4.0",
+      "error_rate_pct": 0.3,
+      "p95_ms": 720,
+      "source": "final SQLite service snapshot; measurement time not exported"
+    }
+  },
+  "limitations": [
+    "SDK parent trace does not enumerate individual nested MCP calls; MCP details come from audit rows.",
+    "SDK parent trace timestamps precede the persisted run timestamps in this export; their clock relationship is unverified.",
+    "Audit rows have no formal run foreign key; relative windows support chronology, not a stronger per-call correlation.",
+    "Final recovery values are simulated sandbox values, not production measurements."
+  ]
+}
