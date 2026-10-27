@@ -6,18 +6,23 @@ export type ReplayData = {scope:string;snapshot_sha256:string;events:ReplayEvent
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export default function IncidentReplay({token}:{token:string}) {
-  const [data,setData] = useState<ReplayData|null>(null);
-  const [error,setError] = useState('');
+  const [loaded,setLoaded] = useState<{token:string;data:ReplayData}|null>(null);
+  const [failure,setFailure] = useState<{token:string;message:string}|null>(null);
   const [index,setIndex] = useState(0);
   useEffect(() => {
-    if (!token) {return;}
+    setLoaded(null);setFailure(null);setIndex(0);
+    if (!token) return;
     const controller = new AbortController();
+    let active = true;
     fetch(API + '/api/recorded-replay',{headers:{'X-Demo-Token':token},signal:controller.signal})
       .then(async response => {if (!response.ok) throw new Error(`Replay access failed (${response.status})`); return response.json() as Promise<ReplayData>;})
-      .then(result => {setData(result);setIndex(0);setError('');})
-      .catch(failure => {if (!controller.signal.aborted) setError((failure as Error).message);});
-    return () => controller.abort();
+      .then(result => {if (active && !controller.signal.aborted) setLoaded({token,data:result});})
+      .catch(error => {if (active && !controller.signal.aborted) {setLoaded(null);setFailure({token,message:(error as Error).message});}});
+    return () => {active=false;controller.abort();};
   },[token]);
+  // The token check hides previous protected content in the same render as an access change.
+  const data = token && loaded?.token === token ? loaded.data : null;
+  const error = token && failure?.token === token ? failure.message : '';
   const selected = data?.events[index];
   return <section className="replay-workspace" aria-label="Incident replay">
     <div className="workspace-intro"><div className="section-overline">RECORDED WORKFLOW · OCTOBER 25, 2026</div><h1>Incident Replay</h1><p>Inspect the completed real Cominty workflow against a simulated SQLite service. Playback reads a committed sanitized export; selecting steps makes no agent or sandbox call.</p></div>

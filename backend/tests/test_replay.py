@@ -17,6 +17,15 @@ def test_stable_order_and_invalid_timestamps():
 def test_replay_preserves_sources_and_does_not_invent_nested_trace():
     result = replay.build_replay()
     events = result["events"]
+    assert len(events) == 35
+    assert [(e["title"], e["at"]) for e in events[3:5]] == [
+        ("Incident began", "2026-10-23T17:04:40.880Z"),
+        ("Error telemetry", "2026-10-23T17:04:40.880Z"),
+    ]
+    assert [(e["title"], e["at"]) for e in events[-2:]] == [
+        ("Cominty run completed", "2026-10-25T15:57:46.171460+00:00"),
+        ("Final recorded resolution state", "2026-10-25T15:57:46.171460+00:00"),
+    ]
     assert [e["at"] for e in events if e["title"] == "MCP evidence read: get_incident"] == ["2026-10-25T15:42:47.208071+00:00"]
     assert next(e for e in events if e["title"] == "Human approval recorded")["references"] == ["audit:18"]
     assert next(e for e in events if e["title"] == "Cominty chat.send continuation")["provenance"] == "Documented reconstruction"

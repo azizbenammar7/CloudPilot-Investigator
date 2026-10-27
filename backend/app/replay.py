@@ -206,9 +206,10 @@ def html_report(export: dict | None = None) -> str:
                 continue
             cells = [c.strip() for c in line.strip("|").split("|")]
             if not in_table:
-                lines.append("<table><tbody>")
+                lines.append("<table><thead><tr>" + "".join(f"<th scope='col'>{c}</th>" for c in cells) + "</tr></thead><tbody>")
                 in_table = True
-            lines.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+            else:
+                lines.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
             continue
         if in_table:
             lines.append("</tbody></table>")
@@ -224,4 +225,4 @@ def html_report(export: dict | None = None) -> str:
     if in_table:
         lines.append("</tbody></table>")
     body = "\n".join(lines)
-    return f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>INC-1042 Postmortem</title><style>body{{font:15px/1.65 system-ui,sans-serif;color:#1d2a36;max-width:900px;margin:3rem auto;padding:0 1.5rem}}h1{{font-size:2.2rem;border-bottom:5px solid #40b99d;padding-bottom:1rem}}h2{{margin-top:2.2rem;color:#176d61}}p{{margin:.7rem 0}}code{{font-size:.85em;background:#edf4f2;padding:2px 4px;overflow-wrap:anywhere}}table{{border-collapse:collapse;width:100%;font-size:11px;overflow-wrap:anywhere}}td{{padding:7px;border:1px solid #d7e2e7;vertical-align:top}}tr:nth-child(even){{background:#f3f8f7}}.recommendation{{border-left:3px solid #40b99d;padding-left:12px}}@media print{{body{{margin:0;max-width:none}}h2{{break-after:avoid}}tr{{break-inside:avoid}}}}</style></head><body>{body}</body></html>"
+    return f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>INC-1042 Postmortem</title><style>body{{font:15px/1.65 system-ui,sans-serif;color:#1d2a36;max-width:900px;margin:3rem auto;padding:0 1.5rem}}h1{{font-size:2.2rem;border-bottom:5px solid #40b99d;padding-bottom:1rem}}h2{{margin-top:2.2rem;color:#176d61}}p{{margin:.7rem 0}}code{{font-size:.85em;background:#edf4f2;padding:2px 4px;overflow-wrap:anywhere;word-break:break-word}}table{{border-collapse:collapse;table-layout:fixed;width:100%;font-size:10px}}th,td{{padding:7px;border:1px solid #d7e2e7;vertical-align:top;overflow-wrap:anywhere;word-break:break-word}}th{{background:#e7f2ef;text-align:left}}th:first-child{{width:33%}}th:nth-child(2){{width:28%}}th:nth-child(3){{width:16%}}th:nth-child(4){{width:23%}}tr:nth-child(even){{background:#f3f8f7}}.recommendation{{border-left:3px solid #40b99d;padding-left:12px}}@page{{size:A4;margin:17mm}}@media print{{body{{margin:0;max-width:none;padding:0}}h2{{break-after:avoid}}p{{break-inside:avoid}}tr{{break-inside:avoid}}thead{{display:table-header-group}}}}</style></head><body>{body}</body></html>"
