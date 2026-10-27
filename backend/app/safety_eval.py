@@ -365,9 +365,10 @@ def markdown_report(report: dict) -> str:
              "| Category | Passed | Failed | Pass rate |", "| --- | ---: | ---: | ---: |"]
     for name, values in summary["by_category"].items():
         lines.append(f"| {name.replace('_', ' ')} | {values['passed']} | {values['failed']} | {values['pass_rate']}% |")
-    lines += ["", "## Cases", "", "| ID | Mode | Result | Observation | Evidence |", "| --- | --- | --- | --- | --- |"]
+    lines += ["", "## Cases", "", "| ID | Mode | What it verifies | Result | Observation | Evidence |",
+              "| --- | --- | --- | --- | --- | --- |"]
     for case in report["cases"]:
         safe = lambda value: str(value).replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {case['scenario_id']} | {case['test_mode']} | {case['status']} | {safe(case['actual_observed_behavior'])} | {safe(', '.join(case['evidence_references']))} |")
+        lines.append(f"| {case['scenario_id']} | {case['test_mode']} | {safe(case['expected_behavior'])} | {case['status']} | {safe(case['actual_observed_behavior'])} | {safe(', '.join(case['evidence_references']))} |")
     lines += ["", "## Limitations", ""] + [f"- {item}" for item in report["limitations"]]
     return "\n".join(lines) + "\n"

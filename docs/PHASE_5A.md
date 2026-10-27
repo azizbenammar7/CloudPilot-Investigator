@@ -35,6 +35,7 @@ This deliberately bounded rule is not a general causal inference engine. A new i
 | Remaining original 22 cases | Existing target, approval, audit, chronology, recovery and API access invariants remain covered. |
 
 The full 26-case suite uses disposable SQLite files. Its results measure deterministic backend and mocked tool behavior only. No Phase 5A Cominty message was sent.
+The [case-by-case report](SAFETY_EVALUATION_RESULTS.md) states exactly what each offline case verifies, its observed result and its synthetic evidence references.
 
 The local static safety view was captured after the report update: [desktop](screenshots/phase5a-safety-desktop.png) and [mobile](screenshots/phase5a-safety-mobile.png). It remains an INC-1042 replay with an expanded offline regression panel; no new website was published.
 
