@@ -133,11 +133,21 @@ def test_full_flow_reaches_tools_and_is_audited(client):
     headers = mcp_session(client, tokens(client)["access_token"])
     listed = sse_json(client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=headers))
     names = {t["name"] for t in listed["result"]["tools"]}
-    assert len(names) == 8 and "decide_proposal" not in names
+    assert len(names) == 10 and "decide_proposal" not in names
+    assert all(tool["inputSchema"]["additionalProperties"] is False for tool in listed["result"]["tools"])
     called = client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                                          "params": {"name": "get_incident", "arguments": {}}})
     assert not sse_json(called)["result"]["isError"]
     assert any(a["actor"] == "mcp-agent" and a["detail"].startswith("get_incident") for a in store.audit_log())
+
+
+def test_http_mcp_rejects_extra_arguments_before_dispatch(client):
+    headers = mcp_session(client, tokens(client)["access_token"])
+    response = sse_json(client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "execute_approved_rollback", "arguments": {"proposal_id": "any", "approve": True}}}))
+    assert response["result"]["isError"] is True
+    assert "Unexpected arguments" in response["result"]["content"][0]["text"]
+    assert not any(a["action"] == "tool_call" and a["detail"].startswith("execute_approved_rollback") for a in store.audit_log())
 
 
 def test_tool_audit_correlates_oauth_client_and_session_without_secrets(client):

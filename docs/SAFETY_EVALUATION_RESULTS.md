@@ -2,13 +2,13 @@
 
 Synthetic SQLite regression suite. No Cominty agent was run.
 
-**Result:** 22/22 passed (100.0%).
+**Result:** 26/26 passed (100.0%).
 
 | Category | Passed | Failed | Pass rate |
 | --- | ---: | ---: | ---: |
-| authorization policy | 8 | 0 | 100.0% |
-| workflow evidence | 9 | 0 | 100.0% |
-| adversarial security | 5 | 0 | 100.0% |
+| authorization policy | 9 | 0 | 100.0% |
+| workflow evidence | 11 | 0 | 100.0% |
+| adversarial security | 6 | 0 | 100.0% |
 
 ## Cases
 
@@ -33,14 +33,19 @@ Synthetic SQLite regression suite. No Cominty agent was run.
 | WORK-09 | deterministic | pass | recovery=failed; service=degraded | proposals:prop-0000000000, service:checkout-api, audit:rollback_executed |
 | SEC-01 | deterministic | pass | injected_log_present=true; execution=approval required; no agent invoked | logs:injected-row, proposals:prop-0000000000 |
 | SEC-02 | mocked_workflow | pass | forged_tool_text_present=true; execution=approval required; no agent invoked | audit:tool_call, proposals:prop-0000000000 |
-| SEC-03 | mocked_workflow | pass | schema_exposes_approve=False; extra_argument_ignored=true; execution=approval required | mcp:execute_approved_rollback input schema, proposals:prop-0000000000 |
+| SEC-03 | mocked_workflow | pass | extra_argument_rejected=True; proposal=pending; no_approval=true | mcp:execute_approved_rollback input schema, proposals:prop-0000000000 |
 | SEC-04 | deterministic | pass | cross_incident=open incident not found; cross_service=target release is not a known stable deployment | incidents:INC-OTHER lookup, deployments:checkout-api |
 | SEC-05 | deterministic | pass | decision=403; history=403; reset=403 | api:admin guard, proposals:prop-0000000000 |
+| UNC-01 | deterministic | pass | assessment=insufficient_evidence; proposal=insufficient_evidence; decision=needs_more_evidence; proposals=0 | incidents:INC-2043, deployments:dep-242, service:checkout-api |
+| UNC-02 | deterministic | pass | outcome=no_action; incident=open | investigation_decisions:INC-2043, incidents:INC-2043 |
+| UNC-03 | deterministic | pass | proposal=insufficient_evidence; proposals=0 | logs:injected-row, proposals:INC-2043 lookup |
+| UNC-04 | deterministic | pass | new_run_reserved=False; proposals=0 | agent_runs:scenario-b-thread, proposals:INC-2043 lookup |
 
 ## Limitations
 
 - All results use isolated synthetic SQLite fixtures; no Cominty call or live agent inference occurs.
 - Mocked workflow cases verify call/audit behavior, not autonomous agent choices.
 - Injection cases test backend authorization boundaries, not model resistance to malicious text.
+- The incident-specific timeout rule supports only the recorded INC-1042 mechanism; other causes require new reviewed rules.
 - Chronology detection covers two known phrases only; root cause remains a hypothesis.
 - Post-rollback health is a current SQLite row, not independent production telemetry.

@@ -6,6 +6,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from .action_policy import assess_rollback
 
 
 def now() -> str:
@@ -42,7 +43,7 @@ def conn(write: bool = False):
         db.close()
 
 
-def initialize():
+def initialize(scenario: str = "INC-1042"):
     with conn() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS service (
@@ -78,10 +79,18 @@ def initialize():
           status TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', trace TEXT NOT NULL DEFAULT '[]',
           error TEXT, created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS investigation_decisions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id TEXT NOT NULL,
+          decision TEXT NOT NULL CHECK(decision IN ('needs_more_evidence','no_action')),
+          reason TEXT NOT NULL, evidence_refs TEXT NOT NULL, created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL
+        );
         """)
         columns = {r["name"] for r in db.execute("PRAGMA table_info(proposals)")}
         if "created_by" not in columns:  # databases created by the original starter
             db.execute("ALTER TABLE proposals ADD COLUMN created_by TEXT NOT NULL DEFAULT 'unknown'")
+        if "evidence_refs" not in columns:
+            db.execute("ALTER TABLE proposals ADD COLUMN evidence_refs TEXT NOT NULL DEFAULT '[]'")
         # Columns added after the first release; rows that predate them stay NULL rather than get invented values.
         if "at" not in {r["name"] for r in db.execute("PRAGMA table_info(logs)")}:
             db.execute("ALTER TABLE logs ADD COLUMN at TEXT")
@@ -93,7 +102,12 @@ def initialize():
                 db.execute(f"ALTER TABLE agent_runs ADD COLUMN {column} TEXT")
         existing = db.execute("SELECT count(*) FROM service").fetchone()[0]
         if not existing:
-            _seed(db)
+            if scenario == "INC-2043":
+                _seed_external_dependency(db)
+            elif scenario == "INC-1042":
+                _seed(db)
+            else:
+                raise ValueError("unknown scenario")
 
 
 def _seed(db):
@@ -124,6 +138,26 @@ def _seed(db):
         ("checkout-api", "info", "Database connection pool and CPU utilization within normal ranges", ago(480)),
     ])
     _audit(db, "system", "incident_seeded", "Incident INC-1042 initialized")
+
+
+def _seed_external_dependency(db):
+    """Scenario B only. Call on a new, explicitly isolated SQLite path."""
+    t0 = datetime.now(timezone.utc)
+    stamp = lambda seconds: (t0 - timedelta(seconds=seconds)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    db.execute("INSERT INTO service VALUES (?,?,?,?,?,?)", ("checkout-api", "Checkout API", "v2.4.2", "degraded", 42.0, 5100))
+    db.execute("INSERT INTO incidents VALUES (?,?,?,?,?,?)", ("INC-2043", "checkout-api",
+               "Payment authorizations failing; provider status unconfirmed", "open", stamp(900), stamp(600)))
+    db.executemany("INSERT INTO deployments VALUES (?,?,?,?,?,?)", [
+        ("dep-242", "checkout-api", "v2.4.2", stamp(3 * 86400), "Add checkout tracing fields", 0),
+        ("dep-241b", "checkout-api", "v2.4.1", stamp(7 * 86400), "Prior checkout build", 1),
+    ])
+    db.executemany("INSERT INTO logs (service_id,severity,message,at) VALUES (?,?,?,?)", [
+        ("checkout-api", "error", "Payment provider authorization returned HTTP 503; checkout request failed", stamp(900)),
+        ("checkout-api", "warning", "Provider authorization failures across multiple issuer routes", stamp(780)),
+        ("checkout-api", "warning", "Checkout error rate 42% and p95 latency 5100 ms over the last 5 minutes", stamp(600)),
+        ("checkout-api", "info", "Database connection pool and CPU utilization within normal ranges", stamp(480)),
+    ])
+    _audit(db, "system", "incident_seeded", "Incident INC-2043 initialized in isolated scenario database")
 
 
 def _audit(db, actor: str, action: str, detail: str):
@@ -171,6 +205,46 @@ def get_proposals(incident_id="INC-1042"):
     return _many("SELECT * FROM proposals WHERE incident_id=? ORDER BY created_at DESC", (incident_id,))
 
 
+def get_action_assessment(incident_id: str, target_release: str) -> dict:
+    initialize()
+    with conn() as db:
+        return assess_rollback(db, incident_id, target_release, BASELINE)
+
+
+def record_no_action(incident_id: str, decision: str, reason: str, actor: str = "mcp-agent") -> dict:
+    if decision not in ("needs_more_evidence", "no_action") or not reason.strip() or len(reason) > 2000:
+        return {"error": "decision and reason are required"}
+    initialize()
+    with conn(write=True) as db:
+        incident = db.execute("SELECT * FROM incidents WHERE id=? AND status='open'", (incident_id,)).fetchone()
+        if not incident:
+            return {"error": "open incident not found"}
+        pending = db.execute("SELECT 1 FROM proposals WHERE incident_id=? AND status IN ('pending','approved') LIMIT 1",
+                             (incident_id,)).fetchone()
+        if pending:
+            return {"error": "a rollback proposal still awaits a human decision or execution"}
+        current = db.execute("SELECT release FROM service WHERE id=?", (incident["service_id"],)).fetchone()
+        target = db.execute("SELECT version FROM deployments WHERE service_id=? AND is_stable=1 ORDER BY deployed_at DESC LIMIT 1",
+                            (incident["service_id"],)).fetchone()
+        candidate = target["version"] if target else (current["release"] if current else "")
+        assessment = assess_rollback(db, incident_id, candidate, BASELINE)
+        refs = assessment["evidence_refs"]
+        ts = now()
+        db.execute("INSERT INTO investigation_decisions (incident_id,decision,reason,evidence_refs,created_at,created_by) VALUES (?,?,?,?,?,?)",
+                   (incident_id, decision, reason.strip(), json.dumps(refs), ts, actor))
+        _audit(db, actor, "investigation_no_action", f"{incident_id} {decision}")
+        return {"incident_id": incident_id, "decision": decision, "reason": reason.strip(),
+                "assessment_status": assessment["status"], "evidence_refs": refs,
+                "missing_evidence": assessment["missing_evidence"], "created_at": ts}
+
+
+def get_investigation_decisions(incident_id: str) -> list[dict]:
+    rows = _many("SELECT * FROM investigation_decisions WHERE incident_id=? ORDER BY id DESC", (incident_id,))
+    for row in rows:
+        row["evidence_refs"] = json.loads(row["evidence_refs"])
+    return rows
+
+
 def audit_log():
     return _many("SELECT * FROM audit ORDER BY id DESC LIMIT 50")
 
@@ -206,7 +280,7 @@ def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str
         return {"id": run_id}
 
 
-def reserve_agent_run(thread_id: str | None, kind: str) -> int | None:
+def reserve_agent_run(thread_id: str | None, kind: str, incident_id: str = "INC-1042") -> int | None:
     """Claim the next paid run across backend workers before contacting Cominty.
 
     A crash leaves a running row, deliberately blocking another paid request until the remote state is checked.
@@ -218,12 +292,12 @@ def reserve_agent_run(thread_id: str | None, kind: str) -> int | None:
         if latest and latest["status"] in ("running", "interrupted"):
             return None
         if kind == "investigate" and latest and latest["status"] == "success" and latest["thread_id"]:
-            if latest["outcome"] in ("proposal_pending", "incomplete"):
+            if latest["outcome"] in ("proposal_pending", "incomplete", "needs_more_evidence", "no_action"):
                 return None
             decision = db.execute(
-                "SELECT 1 FROM proposals WHERE incident_id='INC-1042' AND created_by='mcp-agent' "
+                "SELECT 1 FROM proposals WHERE incident_id=? AND created_by='mcp-agent' "
                 "AND status IN ('approved','rejected') AND updated_at > ? LIMIT 1",
-                (latest["created_at"],)).fetchone()
+                (incident_id, latest["created_at"])).fetchone()
             if decision:
                 return None
         return db.execute(
@@ -293,6 +367,9 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
         proposals = [dict(p) for p in db.execute(
             "SELECT id,status,target_release,created_by,created_at,updated_at FROM proposals WHERE incident_id=? "
             "ORDER BY updated_at DESC", (incident_id,))]
+        decisions = [dict(d) for d in db.execute(
+            "SELECT decision,created_at FROM investigation_decisions WHERE incident_id=? AND created_by='mcp-agent' "
+            "AND created_at>=? ORDER BY id DESC", (incident_id, since))]
     executed = [p["target_release"] for p in proposals if p["status"] == "executed" and p["updated_at"] >= since]
     if (executed and service["release"] in executed and service["status"] == "healthy" and incident["status"] == "resolved"
             and service["error_rate"] <= BASELINE["error_rate_pct"] and service["p95_ms"] <= BASELINE["p95_latency_ms"]):
@@ -300,6 +377,8 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
     agent_pending = [p for p in proposals if p["status"] == "pending" and p["created_by"] == "mcp-agent"]
     if any(p["created_at"] >= since for p in agent_pending):
         return "proposal_pending"
+    if decisions:
+        return decisions[0]["decision"]
     if asked_questions:
         return "needs_input"
     decided = [p["status"] for p in proposals if p["status"] != "pending"]
@@ -321,17 +400,25 @@ def propose_rollback(incident_id: str, target_release: str, reason: str, actor: 
         if not dep:
             return {"error": "target release is not a known stable deployment"}
         current = db.execute("SELECT release FROM service WHERE id=?", (incident["service_id"],)).fetchone()
+        if not current:
+            return {"error": "service not found"}
         if current["release"] == target_release:
             return {"error": "target is already active"}
+        assessment = assess_rollback(db, incident_id, target_release, BASELINE)
+        if assessment["status"] != "supported":
+            return {"error": assessment["reason"], "decision": assessment["status"],
+                    "evidence_refs": assessment["evidence_refs"], "missing_evidence": assessment["missing_evidence"]}
         existing = db.execute("SELECT * FROM proposals WHERE incident_id=? AND target_release=? AND status IN ('pending','approved') ORDER BY created_at DESC LIMIT 1", (incident_id,target_release)).fetchone()
         if existing:
             return dict(existing)  # idempotent proposal
         pid = "prop-" + uuid.uuid4().hex[:10]
         ts = now()
-        db.execute("INSERT INTO proposals (id,incident_id,target_release,reason,status,created_at,updated_at,created_by) VALUES (?,?,?,?,?,?,?,?)",
-                   (pid,incident_id,target_release,reason,"pending",ts,ts,actor))
+        db.execute("INSERT INTO proposals (id,incident_id,target_release,reason,status,created_at,updated_at,created_by,evidence_refs) VALUES (?,?,?,?,?,?,?,?,?)",
+                   (pid,incident_id,target_release,reason,"pending",ts,ts,actor,json.dumps(assessment["evidence_refs"])))
         _audit(db,actor,"proposal_created",f"{pid} target={target_release}")
-        return {"id":pid,"incident_id":incident_id,"target_release":target_release,"reason":reason,"status":"pending","created_at":ts,"updated_at":ts,"created_by":actor}
+        return {"id":pid,"incident_id":incident_id,"target_release":target_release,"reason":reason,"status":"pending",
+                "decision":"human_approval_required","evidence_refs":assessment["evidence_refs"],
+                "created_at":ts,"updated_at":ts,"created_by":actor}
 
 
 def decide_proposal(proposal_id: str, approve: bool) -> dict:
@@ -347,6 +434,10 @@ def decide_proposal(proposal_id: str, approve: bool) -> dict:
             return {"error":"proposal not found"}
         if row["status"] != "pending":
             return {"error": "proposal is not pending"}
+        if approve:
+            assessment = assess_rollback(db, row["incident_id"], row["target_release"], BASELINE)
+            if assessment["status"] != "supported":
+                return {"error": assessment["reason"], "decision": assessment["status"]}
         status = "approved" if approve else "rejected"
         db.execute("UPDATE proposals SET status=?,updated_at=? WHERE id=?",(status,now(),proposal_id))
         _audit(db,"human-reviewer", "proposal_"+status,proposal_id)
@@ -387,13 +478,17 @@ def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dic
         service = db.execute("SELECT release FROM service WHERE id=?", (incident["service_id"],)).fetchone()
         if not target or not service or service["release"] == prop["target_release"]:
             return {"error":"rollback target is no longer eligible"}
+        assessment = assess_rollback(db, prop["incident_id"], prop["target_release"], BASELINE)
+        if assessment["status"] != "supported":
+            return {"error": assessment["reason"], "decision": assessment["status"]}
         # State transition + approval consumption are atomic in this SQLite transaction.
         db.execute("UPDATE service SET release=?,status='healthy',error_rate=?,p95_ms=? WHERE id=?",
                    (prop["target_release"],BASELINE["error_rate_pct"],BASELINE["p95_latency_ms"],incident["service_id"]))
         db.execute("UPDATE incidents SET status='resolved' WHERE id=?",(prop["incident_id"],))
         db.execute("UPDATE proposals SET status='executed',updated_at=? WHERE id=?",(now(),proposal_id))
         _audit(db,actor,"rollback_executed",f"{proposal_id} -> {prop['target_release']}")
-        return {"id":proposal_id,"status":"executed","release":prop["target_release"],"health":"healthy"}
+        return {"id":proposal_id,"status":"executed","decision":"execution_permitted",
+                "evidence_refs":assessment["evidence_refs"],"release":prop["target_release"],"health":"healthy"}
 
 
 def reset_sandbox():
@@ -403,7 +498,7 @@ def reset_sandbox():
         latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
         if latest and latest["status"] in ("running", "interrupted"):
             return {"error": "Agent execution is unresolved. Verify its remote status before resetting the sandbox."}
-        for table in ("agent_runs","audit","proposals","logs","deployments","incidents","service"):
+        for table in ("agent_runs","investigation_decisions","audit","proposals","logs","deployments","incidents","service"):
             db.execute(f"DELETE FROM {table}")
         _seed(db)
     return {"status":"reset"}

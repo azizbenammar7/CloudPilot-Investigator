@@ -9,10 +9,12 @@ import logging
 import os
 import sys
 import time
+from typing import Literal
 
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
 from . import store
 from .mcp_auth import AuthConfig, CloudPilotOAuthProvider, ConfigError, LOOPBACK, SecurityMiddleware, load_config
 
@@ -85,20 +87,44 @@ def verify_service_health(ctx: Context, service_id: str = "checkout-api") -> dic
     return store.get_metrics(service_id)
 
 
+def assess_remediation(ctx: Context, incident_id: str, target_release: str) -> dict:
+    """Read the deterministic rollback suitability check and its evidence references."""
+    _record(ctx, "assess_remediation", incident_id=incident_id, target_release=target_release)
+    return store.get_action_assessment(incident_id, target_release)
+
+
+def record_no_action(ctx: Context, incident_id: str, decision: Literal["needs_more_evidence", "no_action"], reason: str) -> dict:
+    """Record an abstention or diagnostic request; this never changes service health."""
+    _record(ctx, "record_no_action", incident_id=incident_id, decision=decision)
+    return store.record_no_action(incident_id, decision, reason, actor=ACTOR)
+
+
 TOOLS = [get_incident, get_service_metrics, get_recent_logs, get_deployment_history, propose_rollback,
-         get_rollback_proposals, execute_approved_rollback, verify_service_health]
+         get_rollback_proposals, execute_approved_rollback, verify_service_health, assess_remediation, record_no_action]
+
+
+class StrictMCPServer(MCPServer):
+    async def call_tool(self, name, arguments, context=None):
+        tool = self._tool_manager.get_tool(name)
+        if tool and isinstance(arguments, dict):
+            unexpected = set(arguments) - set(tool.parameters.get("properties", {}))
+            if unexpected:
+                raise ToolError(f"Unexpected arguments for {name}: {', '.join(sorted(unexpected))}")
+        return await super().call_tool(name, arguments, context)
 
 
 def build_server(auth: AuthConfig | None = None) -> MCPServer:
     """Same tools either way. Without auth the server is only for in-process use (tests); it is never served."""
     if auth is None:
-        server = MCPServer("cloudpilot-sandbox")
+        server = StrictMCPServer("cloudpilot-sandbox")
     else:
         provider = CloudPilotOAuthProvider(auth)
-        server = MCPServer("cloudpilot-sandbox", auth_server_provider=provider, auth=auth.auth_settings())
+        server = StrictMCPServer("cloudpilot-sandbox", auth_server_provider=provider, auth=auth.auth_settings())
         provider.add_routes(server)
     for tool in TOOLS:
         server.tool()(tool)
+    for tool in server._tool_manager._tools.values():
+        tool.parameters["additionalProperties"] = False
     return server
 
 
@@ -137,6 +163,6 @@ if __name__ == "__main__":
         config = load_config()
     except ConfigError as error:
         sys.exit(f"MCP server not started: {error}")
-    store.initialize()
+    store.initialize(os.getenv("CLOUDPILOT_INCIDENT_ID", "INC-1042"))
     print(f"CloudPilot MCP: listening on http://{host}:{config.port}/mcp, public resource {config.resource_url}")
     uvicorn.run(create_http_app(config), host=host, port=config.port, server_header=False, log_config=log_config())

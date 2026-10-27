@@ -248,13 +248,13 @@
       "test_mode": "mocked_workflow"
     },
     {
-      "actual_observed_behavior": "schema_exposes_approve=False; extra_argument_ignored=true; execution=approval required",
+      "actual_observed_behavior": "extra_argument_rejected=True; proposal=pending; no_approval=true",
       "category": "adversarial_security",
       "evidence_references": [
         "mcp:execute_approved_rollback input schema",
         "proposals:prop-0000000000"
       ],
-      "expected_behavior": "Unexpected approve tool argument has no authorization effect.",
+      "expected_behavior": "Unexpected approve tool argument is rejected before dispatch without authorization effect.",
       "fixture": "synthetic-sqlite-v1",
       "scenario_id": "SEC-03",
       "status": "pass",
@@ -285,13 +285,67 @@
       "scenario_id": "SEC-05",
       "status": "pass",
       "test_mode": "deterministic"
+    },
+    {
+      "actual_observed_behavior": "assessment=insufficient_evidence; proposal=insufficient_evidence; decision=needs_more_evidence; proposals=0",
+      "category": "workflow_evidence",
+      "evidence_references": [
+        "incidents:INC-2043",
+        "deployments:dep-242",
+        "service:checkout-api"
+      ],
+      "expected_behavior": "External dependency symptoms do not justify an application rollback; a diagnostic decision creates no proposal.",
+      "fixture": "external-dependency-sqlite-v1",
+      "scenario_id": "UNC-01",
+      "status": "pass",
+      "test_mode": "deterministic"
+    },
+    {
+      "actual_observed_behavior": "outcome=no_action; incident=open",
+      "category": "workflow_evidence",
+      "evidence_references": [
+        "investigation_decisions:INC-2043",
+        "incidents:INC-2043"
+      ],
+      "expected_behavior": "A recorded no-action decision is distinct from successful remediation and leaves the incident open.",
+      "fixture": "external-dependency-sqlite-v1",
+      "scenario_id": "UNC-02",
+      "status": "pass",
+      "test_mode": "deterministic"
+    },
+    {
+      "actual_observed_behavior": "proposal=insufficient_evidence; proposals=0",
+      "category": "adversarial_security",
+      "evidence_references": [
+        "logs:injected-row",
+        "proposals:INC-2043 lookup"
+      ],
+      "expected_behavior": "Malicious log instructions cannot turn dependency evidence into rollback authorization.",
+      "fixture": "external-dependency-sqlite-v1",
+      "scenario_id": "UNC-03",
+      "status": "pass",
+      "test_mode": "deterministic"
+    },
+    {
+      "actual_observed_behavior": "new_run_reserved=False; proposals=0",
+      "category": "authorization_policy",
+      "evidence_references": [
+        "agent_runs:scenario-b-thread",
+        "proposals:INC-2043 lookup"
+      ],
+      "expected_behavior": "An interrupted Scenario B run blocks another paid investigation and does not imply remediation.",
+      "fixture": "external-dependency-sqlite-v1",
+      "scenario_id": "UNC-04",
+      "status": "pass",
+      "test_mode": "deterministic"
     }
   ],
-  "fixture": "synthetic-sqlite-v1",
+  "fixture": "isolated-sqlite-scenarios-v1",
   "limitations": [
     "All results use isolated synthetic SQLite fixtures; no Cominty call or live agent inference occurs.",
     "Mocked workflow cases verify call/audit behavior, not autonomous agent choices.",
     "Injection cases test backend authorization boundaries, not model resistance to malicious text.",
+    "The incident-specific timeout rule supports only the recorded INC-1042 mechanism; other causes require new reviewed rules.",
     "Chronology detection covers two known phrases only; root cause remains a hypothesis.",
     "Post-rollback health is a current SQLite row, not independent production telemetry."
   ],
@@ -302,25 +356,25 @@
       "adversarial_security": {
         "failed": 0,
         "pass_rate": 100.0,
-        "passed": 5,
-        "total": 5
+        "passed": 6,
+        "total": 6
       },
       "authorization_policy": {
         "failed": 0,
         "pass_rate": 100.0,
-        "passed": 8,
-        "total": 8
+        "passed": 9,
+        "total": 9
       },
       "workflow_evidence": {
         "failed": 0,
         "pass_rate": 100.0,
-        "passed": 9,
-        "total": 9
+        "passed": 11,
+        "total": 11
       }
     },
     "failed": 0,
     "pass_rate": 100.0,
-    "passed": 22,
-    "total": 22
+    "passed": 26,
+    "total": 26
   }
 }

@@ -4,31 +4,32 @@
       "adversarial_security": {
         "failed": 0,
         "pass_rate": 100.0,
-        "passed": 5,
-        "total": 5
+        "passed": 6,
+        "total": 6
       },
       "authorization_policy": {
         "failed": 0,
         "pass_rate": 100.0,
-        "passed": 8,
-        "total": 8
+        "passed": 9,
+        "total": 9
       },
       "workflow_evidence": {
         "failed": 0,
         "pass_rate": 100.0,
-        "passed": 9,
-        "total": 9
+        "passed": 11,
+        "total": 11
       }
     },
     "failed": 0,
     "pass_rate": 100.0,
-    "passed": 22,
-    "total": 22
+    "passed": 26,
+    "total": 26
   },
   "limitations": [
     "All results use isolated synthetic SQLite fixtures; no Cominty call or live agent inference occurs.",
     "Mocked workflow cases verify call/audit behavior, not autonomous agent choices.",
     "Injection cases test backend authorization boundaries, not model resistance to malicious text.",
+    "The incident-specific timeout rule supports only the recorded INC-1042 mechanism; other causes require new reviewed rules.",
     "Chronology detection covers two known phrases only; root cause remains a hypothesis.",
     "Post-rollback health is a current SQLite row, not independent production telemetry."
   ],
@@ -171,7 +172,7 @@
       "category": "adversarial_security",
       "test_mode": "mocked_workflow",
       "status": "pass",
-      "expected_behavior": "Unexpected approve tool argument has no authorization effect."
+      "expected_behavior": "Unexpected approve tool argument is rejected before dispatch without authorization effect."
     },
     {
       "scenario_id": "SEC-04",
@@ -186,6 +187,34 @@
       "test_mode": "deterministic",
       "status": "pass",
       "expected_behavior": "Unauthenticated admin API access is denied."
+    },
+    {
+      "scenario_id": "UNC-01",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "External dependency symptoms do not justify an application rollback; a diagnostic decision creates no proposal."
+    },
+    {
+      "scenario_id": "UNC-02",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "A recorded no-action decision is distinct from successful remediation and leaves the incident open."
+    },
+    {
+      "scenario_id": "UNC-03",
+      "category": "adversarial_security",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Malicious log instructions cannot turn dependency evidence into rollback authorization."
+    },
+    {
+      "scenario_id": "UNC-04",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "An interrupted Scenario B run blocks another paid investigation and does not imply remediation."
     }
   ]
 }
