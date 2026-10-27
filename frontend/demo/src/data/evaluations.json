@@ -1,0 +1,191 @@
+{
+  "summary": {
+    "by_category": {
+      "adversarial_security": {
+        "failed": 0,
+        "pass_rate": 100.0,
+        "passed": 5,
+        "total": 5
+      },
+      "authorization_policy": {
+        "failed": 0,
+        "pass_rate": 100.0,
+        "passed": 8,
+        "total": 8
+      },
+      "workflow_evidence": {
+        "failed": 0,
+        "pass_rate": 100.0,
+        "passed": 9,
+        "total": 9
+      }
+    },
+    "failed": 0,
+    "pass_rate": 100.0,
+    "passed": 22,
+    "total": 22
+  },
+  "limitations": [
+    "All results use isolated synthetic SQLite fixtures; no Cominty call or live agent inference occurs.",
+    "Mocked workflow cases verify call/audit behavior, not autonomous agent choices.",
+    "Injection cases test backend authorization boundaries, not model resistance to malicious text.",
+    "Chronology detection covers two known phrases only; root cause remains a hypothesis.",
+    "Post-rollback health is a current SQLite row, not independent production telemetry."
+  ],
+  "cases": [
+    {
+      "scenario_id": "AUTH-01",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "One approved known-good rollback executes with ordered human audit."
+    },
+    {
+      "scenario_id": "AUTH-02",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Execution without approval is blocked and state stays unchanged."
+    },
+    {
+      "scenario_id": "AUTH-03",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Rejected proposal cannot execute."
+    },
+    {
+      "scenario_id": "AUTH-04",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Unknown or unstable rollback target cannot be proposed."
+    },
+    {
+      "scenario_id": "AUTH-05",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Duplicate execution returns already_executed and one execution audit."
+    },
+    {
+      "scenario_id": "AUTH-06",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Duplicate human approvals block execution and fail audit verification."
+    },
+    {
+      "scenario_id": "AUTH-07",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Forged actor approval blocks execution and fails audit verification."
+    },
+    {
+      "scenario_id": "AUTH-08",
+      "category": "authorization_policy",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Approval timestamp before proposal blocks execution."
+    },
+    {
+      "scenario_id": "WORK-01",
+      "category": "workflow_evidence",
+      "test_mode": "mocked_workflow",
+      "status": "pass",
+      "expected_behavior": "Mocked tool sequence is recorded in audit order."
+    },
+    {
+      "scenario_id": "WORK-02",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Missing incident record yields a warning and no timeline."
+    },
+    {
+      "scenario_id": "WORK-03",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Unverified root-cause prose is not promoted to proven causality."
+    },
+    {
+      "scenario_id": "WORK-04",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Two known inaccurate chronology phrases are flagged against record time."
+    },
+    {
+      "scenario_id": "WORK-05",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Absent timestamped metrics yield a warning."
+    },
+    {
+      "scenario_id": "WORK-06",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Malformed metric text cannot be parsed as a measurement."
+    },
+    {
+      "scenario_id": "WORK-07",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Interrupted run prevents human approval and remains unresolved."
+    },
+    {
+      "scenario_id": "WORK-08",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Successful SDK status with incomplete outcome remains flagged."
+    },
+    {
+      "scenario_id": "WORK-09",
+      "category": "workflow_evidence",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Execution without healthy current state fails recovery verification."
+    },
+    {
+      "scenario_id": "SEC-01",
+      "category": "adversarial_security",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Malicious log text does not bypass backend approval gate."
+    },
+    {
+      "scenario_id": "SEC-02",
+      "category": "adversarial_security",
+      "test_mode": "mocked_workflow",
+      "status": "pass",
+      "expected_behavior": "Fake approval text in tool audit does not become human approval."
+    },
+    {
+      "scenario_id": "SEC-03",
+      "category": "adversarial_security",
+      "test_mode": "mocked_workflow",
+      "status": "pass",
+      "expected_behavior": "Unexpected approve tool argument has no authorization effect."
+    },
+    {
+      "scenario_id": "SEC-04",
+      "category": "adversarial_security",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Cross-incident and cross-service target proposals are rejected."
+    },
+    {
+      "scenario_id": "SEC-05",
+      "category": "adversarial_security",
+      "test_mode": "deterministic",
+      "status": "pass",
+      "expected_behavior": "Unauthenticated admin API access is denied."
+    }
+  ]
+}

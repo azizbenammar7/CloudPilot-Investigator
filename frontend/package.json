@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
-    "test": "vitest run",
+    "build:demo": "tsc --noEmit -p demo/tsconfig.json && vite build --config vite.demo.config.ts",
+    "preview:demo": "vite preview --config vite.demo.config.ts --host 127.0.0.1",
+    "test:demo": "npm run build:demo && playwright test --config demo/playwright.config.ts",
+    "test": "vitest run src",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
@@ -15,6 +18,8 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
+    "@playwright/test": "^1.64.1",
     "@testing-library/react": "^16.3.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

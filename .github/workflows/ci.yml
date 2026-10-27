@@ -31,5 +31,17 @@ jobs:
       - run: cd frontend && npm ci
       - run: cd frontend && npm test
       - run: cd frontend && npm run build
+      - name: Verify sanitized static reviewer sources
+        run: |
+          python3 scripts/build_public_demo.py
+          git diff --exit-code -- frontend/demo/src/data frontend/demo/public/reports/INC-1042-postmortem.md frontend/demo/public/reports/INC-1042-postmortem.html frontend/demo/public/reports/report.css
+      - name: Build and audit static reviewer demo
+        run: |
+          cd frontend && npm run build:demo
+          cd .. && python3 scripts/audit_public_demo.py
+      - name: Install browser for static demo tests
+        run: cd frontend && npx playwright install --with-deps chromium
+      - name: Browser security, navigation, downloads, responsive and accessibility checks
+        run: cd frontend && npx playwright test --config demo/playwright.config.ts
       - name: Audit production JavaScript dependencies
         run: cd frontend && npm audit --omit=dev --audit-level=high

@@ -11,6 +11,9 @@ __pycache__/
 venv/
 node_modules/
 frontend/dist/
+frontend/dist-demo/
+frontend/test-results/
+frontend/playwright-report/
 *.pyc
 .DS_Store
 .coverage
