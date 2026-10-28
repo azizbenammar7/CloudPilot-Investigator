@@ -7,10 +7,19 @@ test('public demo stays static and replay navigation covers all 35 events', asyn
     expect((await request.get(path)).status()).toBe(404);
   }
   const requests: string[] = [];
-  page.on('request', request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
-  await page.goto('/#/overview');
-  await expect(page.getByRole('heading', {name: /An incident investigated by an agent/})).toBeVisible();
+  const origins: string[] = [];
+  page.on('request', request => {
+    requests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    origins.push(new URL(request.url()).origin);
+  });
+  const response = await page.goto('/#/overview');
+  expect(response?.headers()['content-security-policy']).toContain("connect-src 'none'");
+  expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+  await expect(page.getByRole('heading', {name: /An agent should know/})).toBeVisible();
   await expect(page.getByText('RECORDED · SIMULATED')).toBeVisible();
+  await expect(page.getByText('REMEDIATE WITH HUMAN APPROVAL')).toBeVisible();
+  await expect(page.getByText('ABSTAIN AND REQUEST EVIDENCE')).toBeVisible();
+  await page.getByRole('link', {name: /Explore Scenario A/}).click();
   await page.getByRole('link', {name: /Explore the replay/}).click();
   await expect(page.locator('.timeline-item')).toHaveCount(35);
   for (let index = 0; index < 35; index++) {
@@ -35,12 +44,52 @@ test('public demo stays static and replay navigation covers all 35 events', asyn
   await expect(page.getByText(/admin token|Start investigation|Approve rollback|Reject rollback|Reset sandbox/i)).toHaveCount(0);
   expect(requests.filter(item => /\/(api|mcp|oauth|authorize|token)(\/|$)/i.test(item))).toEqual([]);
   expect(requests.filter(item => !item.startsWith('GET '))).toEqual([]);
+  expect(origins.every(origin => origin === 'http://127.0.0.1:4173')).toBe(true);
   const blocked = await page.evaluate(async () => {
     try { await fetch('/api/agent-runs', {method: 'POST'}); return false; }
     catch { return true; }
   });
   expect(blocked).toBe(true); // connect-src 'none' blocks even an attempted fetch.
   expect(requests.some(item => item.includes('/api/agent-runs'))).toBe(false);
+});
+
+test('Scenario B deep link presents the audited abstention with unchanged state', async ({page}) => {
+  const requests: string[] = [];
+  page.on('request', request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+  await page.goto('/#/scenario-b');
+  await expect(page.getByRole('heading', {name: 'The evidence said: wait.'})).toBeVisible();
+  await expect(page.locator('.call-row')).toHaveCount(7);
+  await expect(page.locator('.call-id')).toHaveText(['9','10','11','12','13','14','15']);
+  await expect(page.getByText('insufficient_evidence', {exact:true})).toBeVisible();
+  await expect(page.getByRole('heading', {name:'needs_more_evidence'})).toBeVisible();
+  await expect(page.getByText('Independent provider status and cross-client comparison', {exact:true})).toBeVisible();
+  await expect(page.locator('.b-comparison .compare-card')).toHaveCount(2);
+  await expect(page.locator('.b-comparison .compare-card').first()).toContainText('Open · degraded · v2.4.2');
+  await expect(page.locator('.b-comparison .compare-card').last()).toContainText('Open · degraded · v2.4.2');
+  await expect(page.getByText('0 proposals', {exact:false}).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', {name: 'The evidence said: wait.'})).toBeVisible();
+  await page.getByRole('navigation', {name:'Scenario selector'}).getByRole('link', {name:/INC-1042/}).click();
+  await expect(page.getByRole('heading', {name:/An incident investigated by an agent/})).toBeVisible();
+  expect(requests.filter(item => /\/(api|mcp|oauth|authorize|token)(\/|$)/i.test(item))).toEqual([]);
+  expect(requests.filter(item => !item.startsWith('GET '))).toEqual([]);
+});
+
+test('scenario selector and replay are keyboard reachable', async ({page}) => {
+  await page.goto('/#/overview');
+  const selector = page.getByRole('navigation', {name:'Scenario selector'});
+  await selector.getByRole('link', {name:/INC-2043/}).focus();
+  await expect(selector.getByRole('link', {name:/INC-2043/})).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', {name:'The evidence said: wait.'})).toBeVisible();
+  await selector.getByRole('link', {name:/INC-1042/}).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('link', {name:/Explore the replay/}).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.timeline-item')).toHaveCount(35);
+  await page.locator('.timeline-item').nth(2).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.detail-panel .eyebrow')).toContainText('EVENT 03 / 35');
 });
 
 test('all report formats download and PDF is a real document', async ({page}) => {
@@ -62,7 +111,7 @@ test('all report formats download and PDF is a real document', async ({page}) =>
 for (const [name, width, height] of [['desktop', 1440, 900], ['tablet', 820, 1180], ['mobile', 390, 844]] as const) {
   test(`${name} layout has no horizontal overflow`, async ({page}) => {
     await page.setViewportSize({width, height});
-    for (const route of ['overview', 'replay?step=15', 'safety', 'postmortem']) {
+    for (const route of ['overview', 'scenario-a', 'replay?step=15', 'scenario-b', 'safety', 'postmortem']) {
       await page.goto(`/#/${route}`);
       await expect(page.locator('h1')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -73,8 +122,8 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['tablet', 820, 118
 
 test.describe('accessibility', () => {
   test.use({bypassCSP: true});
-  test('all four sections pass axe WCAG checks', async ({page}) => {
-    for (const route of ['overview', 'replay?step=15', 'safety', 'postmortem']) {
+  test('all six sections pass axe WCAG checks', async ({page}) => {
+    for (const route of ['overview', 'scenario-a', 'replay?step=15', 'scenario-b', 'safety', 'postmortem']) {
       await page.goto(`/#/${route}`);
       const result = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(result.violations).toEqual([]);
