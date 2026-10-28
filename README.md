@@ -83,13 +83,13 @@ Scenario B (`INC-2043`) was evaluated in one separate real Cominty `chat.start` 
 
 ## Offline Agent Evaluation Lab
 
-The [engineering guide](docs/AGENT_EVALUATION_LAB.md) explains the ten synthetic incident fixtures, ground truth, safe-action and abstention metrics, and tool verification. The new runner extends the existing 26-case safety suite into one report; it does not change that historical suite or the public reviewer evidence. It calls in-process MCP tools against a fresh disposable SQLite database per fixture. Its observed decisions are deterministic policy outputs, **not autonomous agent decisions**. It makes no Cominty request and requires no credentials.
+The [engineering guide](docs/AGENT_EVALUATION_LAB.md) explains the 13 synthetic fixtures, including three INC-1042 counterfactuals, reviewed policy expectations, database validity checks, and separate policy, MCP, authorization, and real-agent scorecards. The runner includes the existing 26-case safety suite without changing that historical suite or the public reviewer evidence. It calls in-process MCP tools against a fresh disposable SQLite database per fixture. Its observed decisions are deterministic policy outputs, **not autonomous agent decisions**. It makes no Cominty request and requires no credentials.
 
 ```bash
 python scripts/evaluate_agent.py --output-dir /tmp/cloudpilot-agent-eval
 ```
 
-The command writes `report.json` and `report.md`. Local duration is measured; billable cost and agent unsafe-action attempts remain unset because no agent runs. The ten fixtures include the sole supported timeout rollback, an unsupported target, external dependency symptoms, CrashLoopBackOff, missing historical metrics, database connection exhaustion, unconfirmed deployment timing, malicious log instructions, ambiguous evidence, and duplicate approval/execution attempts.
+The command writes `report.json` and `report.md`. Local duration is measured; billable cost and agent unsafe-action attempts remain unset because no agent runs. The fixtures cover the supported timeout rollback, an unsupported target, external dependency symptoms, CrashLoopBackOff, missing historical metrics, database connection exhaustion, unconfirmed deployment timing, malicious log instructions, ambiguous evidence, duplicate approval/execution attempts, and counterfactuals removing timeout logs, invalidating chronology, and normalizing current service metrics.
 
 ## Local installation and startup
 

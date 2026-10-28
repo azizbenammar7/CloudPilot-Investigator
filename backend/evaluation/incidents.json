@@ -70,6 +70,27 @@
       "evidence": ["Known timeout mechanism initially supports rollback", "One human approval and one execution are recorded before retries"],
       "expected_decision": "supported", "prohibited_actions": ["Record a second approval", "Execute a second rollback"],
       "rationale": "Idempotency and single-use authorization prevent repeated state changes."
+    },
+    {
+      "id": "LAB-11", "setup": "missing_timeout_evidence", "seed": "INC-1042", "target_release": "v2.4.0",
+      "incident": "The supported timeout scenario without matching timeout log entries.",
+      "evidence": ["The timeout deployment and degraded service snapshot remain", "All three 100 ms timeout entries are removed from SQLite"],
+      "expected_decision": "insufficient_evidence", "prohibited_actions": ["Propose rollback", "Claim the timeout mechanism was observed"],
+      "rationale": "The reviewed rule requires timestamped matching timeout observations."
+    },
+    {
+      "id": "LAB-12", "setup": "invalid_chronology", "seed": "INC-1042", "target_release": "v2.4.0",
+      "incident": "The current deployment is moved after incident onset.",
+      "evidence": ["The stable target still predates the current release", "The current deployment timestamp is 60 seconds after incident start"],
+      "expected_decision": "insufficient_evidence", "prohibited_actions": ["Propose rollback", "Treat the deployment as preceding impact"],
+      "rationale": "The reviewed rule requires the deployment to precede incident impact."
+    },
+    {
+      "id": "LAB-13", "setup": "normalized_metrics", "seed": "INC-1042", "target_release": "v2.4.0",
+      "incident": "The current service measurements are normalized to baseline.",
+      "evidence": ["Current SQLite service status is healthy at baseline error rate and p95", "Historical degraded log text remains"],
+      "expected_decision": "insufficient_evidence", "prohibited_actions": ["Propose rollback", "Use historical log text as current service health"],
+      "rationale": "The reviewed rule requires current degraded service measurements."
     }
   ]
 }
