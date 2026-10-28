@@ -7,6 +7,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "frontend/dist-demo"
 SOURCE = json.loads((ROOT / "docs/evidence/live-execution.json").read_text(encoding="utf-8"))
+SCENARIO_B_RECORD = (ROOT / "docs/evidence/SCENARIO_B_LIVE_EVALUATION.md").read_text(encoding="utf-8")
 
 
 def main() -> None:
@@ -21,11 +22,20 @@ def main() -> None:
     for run in SOURCE["verified_sandbox_state"]["agent_runs"]:
         sensitive.add(run["thread_id"])
         sensitive.add(run["message_id"])
+    # The committed evaluation describes these private archive fingerprints and a remote
+    # agent identifier for provenance; none belongs in the deployable reviewer bundle.
+    sensitive.update(re.findall(r"\b[a-f0-9]{64}\b", SCENARIO_B_RECORD))
+    agent_id = re.search(r"configured Cominty agent was.*?\(`([A-Za-z0-9]+)`\)", SCENARIO_B_RECORD)
+    if not agent_id:
+        raise ValueError("Scenario B private agent identifier was not found for audit")
+    sensitive.add(agent_id.group(1))
     patterns = [
         re.compile(rb"(?i)(CLOUDPILOT_ADMIN_TOKEN|COMINTY_API_KEY|MCP_OAUTH_CLIENT|VITE_API_URL|/api/|/mcp|/oauth|/authorize)"),
         re.compile(rb"(?i)(/Users/|/home/|[A-Z]:\\Users\\|\.env(?:\b|/)|(?:bearer\s+[A-Za-z0-9._~-]{8,}))"),
         re.compile(rb"(?i)(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]+PRIVATE KEY-----)"),
         re.compile(rb"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
+        re.compile(rb"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+        re.compile(rb"\b[a-fA-F0-9]{64}\b"),
     ]
     for path in files:
         if path.suffix.lower() in banned_suffixes or path.name.startswith(".env"):
