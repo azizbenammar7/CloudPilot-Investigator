@@ -110,6 +110,27 @@ def render_video(scenes: list[dict], output: Path) -> Path:
     return target
 
 
+def overlay_browser_motion(silent: Path, output: Path) -> Path:
+    """Replace two static screen insets with recorded local browser motion."""
+    clips = output / "screen-clips"
+    a = clips / "scenario-a-replay.mp4"
+    b = clips / "scenario-b-evidence.mp4"
+    if not a.is_file() or not b.is_file():
+        raise ValueError("Record both local browser motion clips before rendering the final MP4")
+    target = output / "motion-video.mp4"
+    filter_graph = (
+        "[1:v]scale=1104:605,setpts=PTS-STARTPTS+30/TB[clipa];"
+        "[2:v]scale=1104:605,setpts=PTS-STARTPTS+101/TB[clipb];"
+        "[0:v][clipa]overlay=x=748:y=207:eof_action=pass:repeatlast=0:enable='between(t,30,42)'[witha];"
+        "[witha][clipb]overlay=x=748:y=207:eof_action=pass:repeatlast=0:enable='between(t,101,113)'[out]"
+    )
+    run("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(silent),
+        "-i", str(a), "-i", str(b), "-filter_complex", filter_graph, "-map", "[out]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+        "-r", str(FPS), "-t", "160", "-movflags", "+faststart", str(target))
+    return target
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python scripts/render_final_video.py /absolute/video-final-directory")
@@ -121,7 +142,7 @@ def main() -> None:
     audio.mkdir(parents=True, exist_ok=True)
     narration = render_audio(scenes, output, audio)
     subtitles = write_subtitles(scenes, audio, output)
-    silent = render_video(scenes, output)
+    silent = overlay_browser_motion(render_video(scenes, output), output)
     final = output / "CloudPilot-Investigator-two-scenario-final-1080p.mp4"
     run("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(silent),
         "-i", str(narration), "-i", str(subtitles), "-map", "0:v", "-map", "1:a", "-map", "2:s",
