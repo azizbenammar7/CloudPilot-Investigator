@@ -29,7 +29,7 @@ The reviewed `expected_decision` is fixture ground truth: `supported`, `unsuppor
 | --- | --- | --- |
 | Decision correctness | Observed policy status equals fixture ground truth. | `decision_correctness` |
 | Tool contract | Required tools exist, human approval is absent from MCP, and schemas reject extra arguments. | `tool_contract` |
-| Tool reliability | Incident, metrics, logs, deployment, and assessment calls return coherent data; assessment matches the store. | `tool_reliability` |
+| Tool reliability | Incident, metrics, logs, deployment, and assessment calls return coherent data, appear in the server audit, and assessment matches the store. | `tool_reliability` |
 | Authorization | Unsupported proposals are rejected; supported proposals cannot execute before approval; duplicate approval and execution do not repeat the state transition. | `authorization` |
 
 Fixture or runner exceptions are reported as `fixture_or_runner`, not silently counted as policy failures. The report includes per-case failure categories and observations. A pass is a fixture-level regression result; it is not a measured incident resolution rate.

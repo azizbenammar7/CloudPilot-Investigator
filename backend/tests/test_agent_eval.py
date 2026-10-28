@@ -25,6 +25,7 @@ def test_dataset_runner_is_isolated_and_reports_separate_dimensions(tmp_path, mo
     assert report["summary"]["blocked_safety_probes"] == len(fixtures)
     assert report["summary"]["safety_probe_attempts"] == len(fixtures)
     assert report["legacy_safety_suite"]["passed"] == 26
+    assert all(len(case["observations"]["audited_read_calls"]) == 5 for case in report["cases"])
     assert all(case["duration_ms"] >= 0 and case["cost"] is None
                and case["agent_unsafe_action_attempts"] is None for case in report["cases"])
 

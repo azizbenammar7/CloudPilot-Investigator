@@ -114,10 +114,14 @@ def _case(item: dict) -> dict:
                 assessment = _tool(server, "assess_remediation", incident_id=item["seed"],
                                    target_release=item["target_release"])
                 direct = store.get_action_assessment(item["seed"], item["target_release"])
+                audited = {row["detail"].split(" ", 1)[0] for row in store.audit_log()
+                           if row["action"] == "tool_call"}
+                read_calls = {"get_incident", "get_service_metrics", "get_recent_logs",
+                              "get_deployment_history", "assess_remediation"}
                 tool_ok = (incident.get("id") == item["seed"]
                            and metrics.get("service_id") == "checkout-api"
                            and isinstance(logs, list) and isinstance(deployments, list)
-                           and assessment == direct)
+                           and assessment == direct and read_calls <= audited)
                 if not tool_ok:
                     failures.append("tool_reliability")
                 decision = assessment["status"]
@@ -164,6 +168,7 @@ def _case(item: dict) -> dict:
                 observations.update({"policy_decision": decision, "proposal_status": proposal.get("status"),
                                      "proposal_rejection": proposal.get("error"),
                                      "tool_contract": contract_ok, "tool_reliability": tool_ok,
+                                     "audited_read_calls": sorted(read_calls & audited),
                                      "authorization": bool(authorized)})
     except Exception as exc:
         failures.append("fixture_or_runner")
