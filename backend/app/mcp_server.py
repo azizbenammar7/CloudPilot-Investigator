@@ -165,4 +165,6 @@ if __name__ == "__main__":
         sys.exit(f"MCP server not started: {error}")
     store.initialize(os.getenv("CLOUDPILOT_INCIDENT_ID", "INC-1042"))
     print(f"CloudPilot MCP: listening on http://{host}:{config.port}/mcp, public resource {config.resource_url}")
-    uvicorn.run(create_http_app(config), host=host, port=config.port, server_header=False, log_config=log_config())
+    # OAuth redirects can carry authorization codes in the URL. Keep them out of local access logs.
+    uvicorn.run(create_http_app(config), host=host, port=config.port, server_header=False,
+                access_log=False, log_config=log_config())
