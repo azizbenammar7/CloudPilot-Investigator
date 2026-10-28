@@ -28,9 +28,9 @@ test('public demo stays static and replay navigation covers all 35 events', asyn
   await page.locator('.step-actions .button').first().click();
   await expect(page.locator('.detail-panel .eyebrow')).toContainText('EVENT 34 / 35');
   await page.getByRole('link', {name:'Safety & Evaluations'}).first().click();
-  await expect(page.locator('.case')).toHaveCount(22);
+  await expect(page.locator('.case')).toHaveCount(26);
   await page.getByLabel('Category').selectOption('adversarial_security');
-  await expect(page.locator('.case')).toHaveCount(5);
+  await expect(page.locator('.case')).toHaveCount(6);
   await expect(page.getByText('This is a regression result, not measured live-agent accuracy.')).toBeVisible();
   await expect(page.getByText(/admin token|Start investigation|Approve rollback|Reject rollback|Reset sandbox/i)).toHaveCount(0);
   expect(requests.filter(item => /\/(api|mcp|oauth|authorize|token)(\/|$)/i.test(item))).toEqual([]);

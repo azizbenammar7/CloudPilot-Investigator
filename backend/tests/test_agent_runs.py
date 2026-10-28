@@ -193,6 +193,35 @@ def test_api_workflow_proposal_approval_rollback_verification(client,monkeypatch
     assert calls == [("start",8),("send","thread-abc",8)]
 
 
+def test_scenario_b_mocked_tool_path_records_abstention_without_remediation(client, monkeypatch, tmp_path):
+    # The tool sequence is scripted here; this checks API bookkeeping, not agent judgment.
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH", str(tmp_path / "scenario-b.sqlite"))
+    monkeypatch.setenv("CLOUDPILOT_INCIDENT_ID", "INC-2043")
+    store.initialize("INC-2043")
+    run = ToolCallingRun([
+        ("get_incident", {"incident_id": "INC-2043"}),
+        ("get_service_metrics", {"service_id": "checkout-api"}),
+        ("get_recent_logs", {"service_id": "checkout-api"}),
+        ("get_deployment_history", {"service_id": "checkout-api"}),
+        ("assess_remediation", {"incident_id": "INC-2043", "target_release": "v2.4.1"}),
+        ("record_no_action", {"incident_id": "INC-2043", "decision": "needs_more_evidence",
+                              "reason": "Request provider status and independent traces"}),
+    ], "Provider failure is plausible; application cause is unverified.")
+    calls = install_fake(monkeypatch, run)
+    response = client.post("/api/investigations", headers=TOKEN)
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "needs_more_evidence"
+    prompt = next(kwargs["message"] for name, kwargs in calls if name == "start")
+    assert "INC-2043" in prompt and "record_no_action" in prompt
+    assert store.get_incident("INC-2043")["status"] == "open"
+    assert store.get_service()["release"] == "v2.4.2"
+    assert not store.get_proposals("INC-2043")
+    assert client.get("/api/evidence").status_code == 409
+    assert client.post("/api/reset", headers=TOKEN).status_code == 409
+    assert client.get("/api/investigation-decisions", headers=TOKEN).json()["decisions"][0]["decision"] == "needs_more_evidence"
+    assert client.post("/api/investigations", headers=TOKEN).status_code == 409
+
+
 def test_api_workflow_rejection_changes_nothing(client,monkeypatch):
     install_runs(monkeypatch,ToolCallingRun(INVESTIGATE,"Proposed rollback"),ToolCallingRun(FOLLOW_UP,"Attempted"))
     client.post("/api/investigations",headers=TOKEN)

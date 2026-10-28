@@ -40,13 +40,13 @@ def main() -> None:
                     raise ValueError(f"Sensitive pattern in public file: {path.relative_to(DIST)}")
     replay = json.loads((ROOT / "frontend/demo/src/data/replay.json").read_text(encoding="utf-8"))
     evaluation = json.loads((ROOT / "frontend/demo/src/data/evaluations.json").read_text(encoding="utf-8"))
-    if len(replay["events"]) != 35 or len(evaluation["cases"]) != 22:
+    if len(replay["events"]) != 35 or len(evaluation["cases"]) != 26:
         raise ValueError("Public event or case count changed")
     if not (DIST / "reports/INC-1042-postmortem.pdf").read_bytes().startswith(b"%PDF-"):
         raise ValueError("Missing or invalid public PDF")
     if (DIST / "_headers").read_text(encoding="utf-8").count("connect-src 'none'") < 2:
         raise ValueError("Static document network policy missing")
-    print(f"Public artifact audit passed: {len(files)} static files, 35 events, 22 scenarios")
+    print(f"Public artifact audit passed: {len(files)} static files, 35 events, 26 scenarios")
 
 
 if __name__ == "__main__":

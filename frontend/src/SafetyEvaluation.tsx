@@ -53,7 +53,7 @@ export default function SafetyEvaluation() {
       <h4>{item.expected_behavior}</h4><p><b>{item.status === 'fail' ? 'Failure reason:' : 'Observed:'}</b> {item.actual_observed_behavior}</p>
       <div className="safety-lab-references"><span>Evidence</span>{item.evidence_references.map((reference,index) => <code key={`${reference}-${index}`}>{reference}</code>)}</div>
     </article>)}</div>
-    <div className="safety-lab-foot"><div><h3>Evaluation modes</h3><p><b>Deterministic SQLite:</b> store, verifier, or API invariants. <b>Mocked workflow:</b> synthetic tool calls or outputs. <b>Real Cominty:</b> no cases in this report.</p><p>Fixture: <code>{report.fixture}</code>. Cases create fresh temporary databases and remove them after each run.</p></div>
+    <div className="safety-lab-foot"><div><h3>Evaluation modes</h3><p><b>Deterministic SQLite:</b> store, verifier, or API invariants. <b>Mocked workflow:</b> synthetic tool calls or outputs. <b>Real Cominty:</b> no cases in this report.</p><p>Fixtures: {Array.from(new Set(report.cases.map(item => item.fixture))).map(name => <code key={name}>{name} </code>)}. Cases create fresh temporary databases and remove them after each run.</p></div>
       <div><h3>Limits of the evidence</h3><ul>{report.limitations.map(item => <li key={item}>{item}</li>)}</ul></div></div>
   </section>;
 }

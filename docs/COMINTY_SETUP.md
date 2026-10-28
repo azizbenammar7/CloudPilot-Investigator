@@ -1,5 +1,7 @@
 # Cominty integration setup and verified status
 
+The verified October 25 INC-1042 run used eight tools. Phase 5A code defines ten tools, including assessment and abstention, but the remote Cominty configuration has not been changed or exercised for INC-2043. Use the [Scenario B preflight](PHASE_5A_COMINTY_PREFLIGHT.md) before any separate live evaluation.
+
 **DO NOT EXPOSE SECRETS IN SCREENSHOTS OR CHAT.** The integration below completed a real Cominty investigation and same-thread continuation on October 25, 2026. See the [verified execution record](LIVE_EXECUTION.md). These are setup steps for a fresh sandbox; **do not reset the completed evidence database** to repeat the demonstration.
 
 1. Sign up at https://platform.cominty.ai/sign-up. Inspect usage/remaining promotional credit.

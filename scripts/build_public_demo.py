@@ -49,8 +49,8 @@ def main() -> None:
     write_text(OUT / "src/data/replay.json", replay_text + "\n")
 
     evaluation = json.loads((ROOT / "frontend/src/evaluation-report.json").read_text(encoding="utf-8"))
-    if evaluation["summary"]["total"] != 22:
-        raise ValueError("Expected 22 offline evaluation cases")
+    if evaluation["summary"]["total"] != 26:
+        raise ValueError("Expected 26 offline evaluation cases")
     public_evaluation = {
         "summary": evaluation["summary"],
         "limitations": evaluation["limitations"],
