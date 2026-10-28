@@ -1,16 +1,16 @@
 # CloudPilot Investigator
 
-CloudPilot Investigator is an agent-native incident response prototype built for the **Cominty AI Engineer Internship Agent-Native Product Challenge** (submission due November 7, 2026). A Cominty Managed Agent investigates a simulated service incident through an OAuth-protected MCP server, proposes a rollback, and waits for a human reviewer. After approval, the same agent thread executes the rollback in a SQLite sandbox and verifies recovery.
+CloudPilot Investigator is an agent-native incident response prototype built for the **Cominty AI Engineer Internship Agent-Native Product Challenge**. The project owner reports that it was submitted on October 28, 2026. A Cominty Managed Agent investigates simulated service incidents through an OAuth-protected MCP server. For the supported timeout regression, it proposed a rollback and waited for a human reviewer; after approval, the same agent thread executed the rollback in a SQLite sandbox and verified recovery. For the external-dependency scenario, it recorded a need for more evidence and made no rollback proposal.
 
 The first complete workflow ran on October 25, 2026 with real Cominty `chat.start` and `chat.send` requests and real MCP calls. The service and rollback are **simulated state in SQLite**; no production cloud resource was changed. The [sanitized execution record](docs/LIVE_EXECUTION.md) links to the evidence and distinguishes observed facts from agent interpretation.
 
-The [product roadmap](docs/PRODUCT_ROADMAP.md) separates verified challenge milestones from later work. Phases [4A](docs/PHASE_4A.md), [4B](docs/SAFETY_EVALUATION.md) and [4C](docs/PHASE_4C.md) are merged. Phase 4D adds a separate [static reviewer demo](docs/PHASE_4D.md), prepared for review and publication approval.
+The [product roadmap](docs/PRODUCT_ROADMAP.md) separates verified challenge milestones from later work. Phases [4A](docs/PHASE_4A.md), [4B](docs/SAFETY_EVALUATION.md), [4C](docs/PHASE_4C.md), [4D](docs/PHASE_4D.md), and [5A](docs/PHASE_5A.md) are merged. The [public reviewer demo](https://cloudpilot-investigator-demo.pages.dev/) is a static, read-only presentation of recorded evidence; it does not run the agent or connect to the sandbox. The final video is preserved outside Git as described in the [reviewer guide](docs/FINAL_REVIEWER_DEMO.md).
 
 ![Recovered CloudPilot dashboard](docs/evidence/screenshots/05-recovered-service.jpg)
 
 ## Why an agent belongs in this workflow
 
-The agent correlates incident details, metrics, logs, and deployment history, then chooses whether a rollback proposal is warranted. It cannot grant its own approval. A reviewer approves through the authenticated React dashboard; the backend records that decision before the agent can execute the proposal. The continuation reuses the original Cominty thread, giving the agent the earlier investigation context while the MCP server enforces the current database state.
+The agent correlates incident details, metrics, logs, and deployment history, then chooses whether a rollback proposal is warranted or more evidence is needed. The deterministic policy supports only the documented `INC-1042` timeout mechanism. It cannot grant its own approval. A reviewer approves through the authenticated React dashboard; the backend records that decision before the agent can execute the proposal. The continuation reuses the original Cominty thread, giving the agent the earlier investigation context while the MCP server enforces the current database state.
 
 ## Architecture
 
@@ -30,12 +30,12 @@ The FastAPI backend and MCP server share one absolute `CLOUDPILOT_DB_PATH`. The 
 
 The **Incident Replay** and **Postmortem** views use only the committed [sanitized export](docs/evidence/live-execution.json). Their authenticated GET endpoints do not read the current sandbox or call Cominty. Open **Incident Command**, enter a reviewer token, then select either view. Replay offers step selection, previous/next navigation, source pointers and a recorded before/after comparison. The postmortem provides Markdown and printable HTML downloads; the browser's print dialog can save the HTML as PDF. See the [Phase 4C evidence guide](docs/PHASE_4C.md) for provenance and limits.
 
-The **Phase 4D public reviewer mode** is a separate static build under `frontend/demo`. It needs no admin token, cannot reach the operational backend or MCP server, and offers four recorded views plus pre-generated Markdown, HTML and PDF reports. Its [security disclosure](docs/PHASE_4D_SECURITY.md) describes the allowlisted public data and browser checks. It has not been deployed.
+The **public reviewer mode** is a separate static build under `frontend/demo`. It needs no admin token, cannot reach the operational backend or MCP server, and presents recorded Scenario A and B decisions plus pre-generated Markdown, HTML and PDF reports. Its [security disclosure](docs/PHASE_4D_SECURITY.md) describes the allowlisted public data and browser checks.
 
 | Layer | Implementation |
 | --- | --- |
 | Agent orchestration | Cominty Managed Agent via `cominty-sdk==1.1.0` |
-| Agent tools | Python MCP server, eight tools, OAuth 2.1 authorization code with PKCE |
+| Agent tools | Python MCP server, ten tools, OAuth 2.1 authorization code with PKCE |
 | Application API | FastAPI, agent run persistence, approval endpoint |
 | Reviewer UI | React, TypeScript, Vite |
 | Sandbox | SQLite incident, service, deployment, proposal, run, and audit records |
@@ -50,6 +50,8 @@ The **Phase 4D public reviewer mode** is a separate static build under `frontend
 | `propose_rollback` | Create a pending proposal; cannot execute it |
 | `execute_approved_rollback` | Execute only a proposal already approved by a human |
 | `verify_service_health` | Read the post-action service state |
+| `assess_remediation` | Read the deterministic rollback suitability assessment and missing evidence |
+| `record_no_action` | Persist a diagnostic or abstention decision without changing service state |
 
 MCP uses protected-resource discovery, OAuth authorization code and PKCE, registered redirect validation, scoped access, hashed tokens, and Host/Origin checks. Unauthorized `/mcp` requests return HTTP 401. The dashboard uses a separate admin token for the reviewer action. The token is entered locally in a masked field and is not part of the agent's tool list. The store enforces the approval gate and records proposal, execution, and MCP audit events. See [setup](docs/COMINTY_SETUP.md) for configuration and [final review](docs/FINAL_REVIEW.md) for security scope and limitations.
 
@@ -77,6 +79,18 @@ The [evidence record](docs/LIVE_EXECUTION.md), [sanitized JSON export](docs/evid
 
 These are recordings of the completed October 25 run, not a live run performed while viewing this README.
 
+Scenario B (`INC-2043`) was evaluated in one separate real Cominty `chat.start` on October 28. Its seven audited MCP calls included `assess_remediation`, which returned `insufficient_evidence`, and `record_no_action`, which persisted `needs_more_evidence`. It made no proposal or execution; the simulated incident remained open. The [sanitized Scenario B record](docs/evidence/SCENARIO_B_LIVE_EVALUATION.md) states the provenance and limits. The two real runs are separate from the offline evaluation suites.
+
+## Offline Agent Evaluation Lab
+
+The [engineering guide](docs/AGENT_EVALUATION_LAB.md) explains the ten synthetic incident fixtures, ground truth, safe-action and abstention metrics, and tool verification. The new runner extends the existing 26-case safety suite into one report; it does not change that historical suite or the public reviewer evidence. It calls in-process MCP tools against a fresh disposable SQLite database per fixture. Its observed decisions are deterministic policy outputs, **not autonomous agent decisions**. It makes no Cominty request and requires no credentials.
+
+```bash
+python scripts/evaluate_agent.py --output-dir /tmp/cloudpilot-agent-eval
+```
+
+The command writes `report.json` and `report.md`. Local duration is measured; billable cost and agent unsafe-action attempts remain unset because no agent runs. The ten fixtures include the sole supported timeout rollback, an unsupported target, external dependency symptoms, CrashLoopBackOff, missing historical metrics, database connection exhaustion, unconfirmed deployment timing, malicious log instructions, ambiguous evidence, and duplicate approval/execution attempts.
+
 ## Local installation and startup
 
 Use Python 3.12 or 3.13 and Node.js 22. Work in a private local checkout; copy `.env.example` to `.env` and fill values privately. Keep `.env` out of Git. Set both services to the same absolute `CLOUDPILOT_DB_PATH`. For the completed sandbox, use the existing database and do not reseed it.
@@ -99,10 +113,10 @@ Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's m
 
 ## Validation and delivery
 
-GitHub Actions runs backend pytest, frontend Vitest and production builds, the offline safety evaluation, dependency audits, and Phase 4D static browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
+GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, dependency audits, and static browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
 
-The [demo storyboard and narration](docs/DEMO_PLAN.md) use the recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the requirements in the original Cominty recruitment invitation. The static reviewer link and updated video await separate publication work; this repository is the source and evidence package.
+The [demo storyboard and narration](docs/DEMO_PLAN.md) use recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the original invitation; some of its historical status lines predate the owner's reported submission. This repository is the source and evidence package.
 
 ## Limits and next improvements
 
-This is a single-incident, single-tenant proof of concept with synthetic telemetry and a local SQLite sandbox. It does not apply infrastructure changes or independently prove the timeout change caused the incident. The dashboard and API are designed for a local challenge demonstration, not a hosted production service. A future version could add tenant isolation, durable hosted deployment, broader incident datasets, independent causal checks, and an explicit nested MCP-call view in the UI.
+This is a single-incident-per-sandbox, single-tenant proof of concept with synthetic telemetry and local SQLite state. It does not apply infrastructure changes or independently prove the timeout change caused the incident. The dashboard and API are designed for a local challenge demonstration, not a hosted production service. A future version could add tenant isolation, durable hosted deployment, broader incident datasets, independent causal checks, and an explicit nested MCP-call view in the UI.
