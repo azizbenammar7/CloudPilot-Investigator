@@ -14,6 +14,8 @@ jobs:
         run: cd backend && PYTHONPATH=. pytest -q
       - name: Run offline safety evaluation (100% regression threshold)
         run: python scripts/evaluate_safety.py --minimum-pass-rate 100
+      - name: Run incident evaluation lab (offline)
+        run: python scripts/evaluate_agent.py --output-dir "$RUNNER_TEMP/agent-eval"
       - name: Verify checked-in evaluation report
         run: git diff --exit-code -- frontend/src/evaluation-report.json docs/SAFETY_EVALUATION_RESULTS.md
       - name: Check installed Python dependencies

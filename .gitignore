@@ -45,4 +45,5 @@ ngrok.yml
 # Build and test output
 build/
 coverage/
+artifacts/agent-eval/
 *.egg-info/
