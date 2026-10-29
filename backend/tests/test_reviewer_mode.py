@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import api, reviewer_session, store
-from app.mcp_server import mcp
+from app.mcp_server import mcp, create_http_app
 from app.mcp_auth import COMINTY_CALLBACK, ConfigError, load_config
 from test_agent_runs import FakeRun, ToolCallingRun, install_fake, install_runs, message
 from cominty_sdk import MessageStatus
@@ -76,6 +76,12 @@ def test_owner_cli_creates_only_a_new_private_fixture(tmp_path):
     blocked = subprocess.run([sys.executable, str(script), "create", str(inside_checkout)],
                              capture_output=True, text=True, check=False)
     assert blocked.returncode != 0 and not inside_checkout.exists()
+    insecure_env = tmp_path / "insecure.env"
+    insecure_env.write_text("CLOUDPILOT_REVIEWER_MODE=1\n")
+    insecure_env.chmod(0o644)
+    rejected = subprocess.run([sys.executable, str(script), "status", "--env-file", str(insecure_env)],
+                              capture_output=True, text=True, check=False)
+    assert rejected.returncode != 0 and "private permissions" in rejected.stderr
 
 
 def test_session_marker_prevents_historical_or_cross_session_database_access(fresh_session, monkeypatch, tmp_path):
@@ -98,6 +104,21 @@ def test_normal_sandbox_does_not_gain_reviewer_tables(tmp_path, monkeypatch):
     with store.conn() as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "reviewer_sessions" not in tables and "run_grants" not in tables
+
+
+def test_reviewer_database_cannot_start_in_ordinary_mode(fresh_session, monkeypatch):
+    monkeypatch.setenv("CLOUDPILOT_REVIEWER_MODE", "0")
+    with pytest.raises(ValueError, match="requires CLOUDPILOT_REVIEWER_MODE=1"):
+        store.initialize("INC-1042")
+    monkeypatch.setenv("CLOUDPILOT_REVIEWER_MODE", "true")
+    with pytest.raises(reviewer_session.ReviewerSessionError, match="must be 0 or 1"):
+        reviewer_session.enabled()
+
+
+def test_reviewer_api_rejects_non_loopback_peer(fresh_session):
+    with TestClient(api.app, client=("203.0.113.7", 50000)) as remote:
+        assert remote.get("/api/dashboard", headers=HEADERS).status_code == 403
+        assert remote.get("/api/health").status_code == 403
 
 
 def test_reviewer_mcp_audit_does_not_store_untrusted_arguments(fresh_session):
@@ -124,7 +145,7 @@ def test_grant_consumption_is_atomic_and_one_use(fresh_session):
 
 
 def test_reviewer_api_is_authenticated_and_disables_demo_controls(fresh_session):
-    with TestClient(api.app) as client:
+    with TestClient(api.app, client=("127.0.0.1", 50000)) as client:
         assert client.get("/api/health").json()["reviewer_mode"] is True
         for path in ("/api/dashboard", "/api/agent-runs", "/api/reviewer-session", "/api/audit", "/api/remediation-assessment"):
             assert client.get(path).status_code == 403
@@ -144,7 +165,7 @@ def test_agent_cannot_approve_and_execution_is_idempotent(fresh_session):
     assert "decide_proposal" not in {tool.name for tool in asyncio.run(mcp.list_tools())}
     assert store.decide_proposal(proposal["id"], True)["error"] == "authenticated human reviewer required"
     assert store.execute_approved_rollback(proposal["id"])["error"] == "approval required"
-    with TestClient(api.app) as client:
+    with TestClient(api.app, client=("127.0.0.1", 50000)) as client:
         assert client.post(f"/api/proposals/{proposal['id']}/decision", json={"approve": True}).status_code == 403
         approved = client.post(f"/api/proposals/{proposal['id']}/decision", headers=HEADERS, json={"approve": True})
         assert approved.status_code == 200
@@ -159,7 +180,7 @@ def test_agent_cannot_approve_and_execution_is_idempotent(fresh_session):
 
 def test_rejected_proposal_cannot_change_simulated_service(fresh_session):
     proposal = store.propose_rollback(INCIDENT, "v3.1.0", "Matching timeout evidence")
-    with TestClient(api.app) as client:
+    with TestClient(api.app, client=("127.0.0.1", 50000)) as client:
         decision = client.post(f"/api/proposals/{proposal['id']}/decision", headers=HEADERS, json={"approve": False})
         assert decision.status_code == 200 and decision.json()["status"] == "rejected"
     assert store.execute_approved_rollback(proposal["id"])["error"] == "approval required"
@@ -192,6 +213,9 @@ def test_reviewer_oauth_configuration_is_scoped_without_creating_a_connection(fr
         load_config({**values, "CLOUDPILOT_MCP_OAUTH_REDIRECT_URIS": "https://other.example/callback"})
     with pytest.raises(ConfigError, match="separate private session file"):
         load_config({**values, "CLOUDPILOT_MCP_AUTH_DB_PATH": str(fresh_session)})
+    with TestClient(create_http_app(load_config(values)), base_url="http://127.0.0.1:8001",
+                    client=("203.0.113.7", 50000)) as remote:
+        assert remote.get("/mcp").status_code == 403
 
 
 def test_full_mocked_reviewer_workflow(fresh_session, monkeypatch):
@@ -209,7 +233,7 @@ def test_full_mocked_reviewer_workflow(fresh_session, monkeypatch):
         ("verify_service_health", {"service_id": "checkout-api"}),
     ], "Synthetic service recovered")
     calls = install_runs(monkeypatch, investigate, continuation)
-    with TestClient(api.app) as client:
+    with TestClient(api.app, client=("127.0.0.1", 50000)) as client:
         store.issue_run_grant("investigate", "reviewer-1")
         first = client.post("/api/investigations", headers=HEADERS)
         assert (first.status_code, first.json()["outcome"]) == (200, "proposal_pending")
@@ -243,7 +267,7 @@ def test_interrupted_run_blocks_grants_and_cleanup(fresh_session):
 
 def test_interrupted_mock_sdk_message_consumes_grant_without_retry(fresh_session, monkeypatch):
     install_fake(monkeypatch, FakeRun([], message(MessageStatus.success), fail_with=RuntimeError("stream lost")))
-    with TestClient(api.app) as client:
+    with TestClient(api.app, client=("127.0.0.1", 50000)) as client:
         store.issue_run_grant("investigate", "reviewer-1")
         response = client.post("/api/investigations", headers=HEADERS)
         assert response.status_code == 504
@@ -261,7 +285,7 @@ def test_expired_grant_cannot_start_run(fresh_session):
 
 
 def test_reviewer_expiry_stops_access(fresh_session):
-    with TestClient(api.app) as client:
+    with TestClient(api.app, client=("127.0.0.1", 50000)) as client:
         with store.conn(write=True) as db:
             db.execute("UPDATE reviewer_sessions SET expires_at=?", ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),))
         with pytest.raises(reviewer_session.ReviewerSessionError):

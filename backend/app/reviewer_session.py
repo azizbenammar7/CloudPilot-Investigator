@@ -10,7 +10,10 @@ class ReviewerSessionError(RuntimeError):
 
 
 def enabled() -> bool:
-    return os.getenv("CLOUDPILOT_REVIEWER_MODE") == "1"
+    value = os.getenv("CLOUDPILOT_REVIEWER_MODE", "")
+    if value not in ("", "0", "1"):
+        raise ReviewerSessionError("CLOUDPILOT_REVIEWER_MODE must be 0 or 1")
+    return value == "1"
 
 
 def configured_path() -> Path:

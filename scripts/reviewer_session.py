@@ -15,8 +15,8 @@ from app import reviewer_session, store  # noqa: E402
 
 def load_private_env(path: Path, allow_expired: bool = False):
     from dotenv import load_dotenv
-    if not path.is_file():
-        raise ValueError("Reviewer environment file is unavailable")
+    if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077:
+        raise ValueError("Reviewer environment file must exist with private permissions")
     load_dotenv(path, override=True)
     if not reviewer_session.enabled():
         raise ValueError("Reviewer mode must be enabled in the private environment file")

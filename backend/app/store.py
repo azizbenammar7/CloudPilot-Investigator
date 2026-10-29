@@ -56,6 +56,13 @@ def conn(write: bool = False, allow_expired: bool = False):
 
 
 def initialize(scenario: str = "INC-1042"):
+    # A missing reviewer-mode flag must not let the ordinary reset/API paths open a
+    # private reviewer fixture. This read-only marker check runs before migrations.
+    path = db_path()
+    if not reviewer_session.enabled() and path.is_file():
+        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as existing:
+            if existing.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewer_sessions'").fetchone():
+                raise ValueError("Reviewer database requires CLOUDPILOT_REVIEWER_MODE=1")
     with conn() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS service (

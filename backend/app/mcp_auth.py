@@ -17,6 +17,7 @@ import contextvars
 import hashlib
 import hmac
 import html
+import ipaddress
 import logging
 import os
 import secrets
@@ -374,6 +375,12 @@ class SecurityMiddleware:
                 reviewer_session.assert_active()
             except reviewer_session.ReviewerSessionError:
                 return await PlainTextResponse("Reviewer session closed", status_code=410)(scope, receive, send)
+            try:
+                local_peer = ipaddress.ip_address(scope.get("client", (None,))[0]).is_loopback
+            except (ValueError, TypeError):
+                local_peer = False
+            if not local_peer:
+                return await PlainTextResponse("Reviewer MCP accepts loopback clients only", status_code=403)(scope, receive, send)
         headers = Headers(scope=scope)
         if headers.get("host") not in self.allowed_hosts:
             return await PlainTextResponse("Invalid Host header", status_code=421)(scope, receive, send)

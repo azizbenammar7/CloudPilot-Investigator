@@ -1,5 +1,6 @@
 """CloudPilot HTTP API. Real agent execution exclusively through Cominty."""
 import asyncio
+import ipaddress
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -44,6 +45,14 @@ app = FastAPI(title="CloudPilot AI", version="0.1.0", lifespan=lifespan)
 
 @app.middleware("http")
 async def reviewer_headers(request, call_next):
+    if reviewer_session.enabled():
+        try:
+            local_peer = bool(request.client and ipaddress.ip_address(request.client.host).is_loopback)
+        except ValueError:
+            local_peer = False
+        if not local_peer:
+            return JSONResponse({"detail": "Reviewer mode accepts loopback clients only"}, status_code=403,
+                                headers={"Cache-Control": "no-store"})
     response = await call_next(request)
     if reviewer_session.enabled():
         response.headers["Cache-Control"] = "no-store"

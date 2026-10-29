@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 const incidentId = 'INC-R-A1B2C3D4';
 const baseRun = {id:1, thread_id:'thread-review', message_id:'message-1', kind:'investigate', status:'success', outcome:'proposal_pending',
@@ -44,7 +45,7 @@ function mockSession() {
         return route.fulfill({status:409,json:{detail:'No one-use authorization'}});
       }
       if (path === '/api/reviewer-session') return route.fulfill({json:{id:'review-session',incident_id:incidentId,target_release:'v3.1.0',expires_at:'2026-10-29T18:00:00Z',grants,agent_configured:true}});
-      if (path === '/api/dashboard') return route.fulfill({json:{incident:{id:incidentId,title:'Synthetic checkout timeouts after a release',status:incidentStatus,started_at:'2026-10-29T09:00:00Z',detected_at:'2026-10-29T09:05:00Z'},service:{id:'checkout-api',name:'Checkout API',release,status:release === 'v3.1.0' ? 'healthy' : 'degraded',error_rate:release === 'v3.1.0' ? 0.3 : 31,p95_ms:release === 'v3.1.0' ? 720 : 3900},metrics:{error_rate_pct:release === 'v3.1.0' ? 0.3 : 31,p95_latency_ms:release === 'v3.1.0' ? 720 : 3900,baseline_error_rate_pct:0.3,baseline_p95_latency_ms:720},logs:[{id:1,severity:'warning',message:'Issuer request timed out after 120 ms',at:'2026-10-29T09:02:00Z'}],deployments:[{id:'dep-311',version:'v3.1.1',deployed_at:'2026-10-29T08:59:00Z',change_description:'Reduce timeout to 120 ms',is_stable:0},{id:'dep-310',version:'v3.1.0',deployed_at:'2026-10-27T10:00:00Z',change_description:'Timeout 2500 ms',is_stable:1}],proposals:proposal ? [proposal] : [],audit,latest_run:runs.at(-1) || null}});
+      if (path === '/api/dashboard') return route.fulfill({json:{incident:{id:incidentId,title:'Synthetic checkout timeouts after a release',status:incidentStatus,started_at:'2026-10-29T09:00:00Z',detected_at:'2026-10-29T09:05:00Z'},service:{id:'checkout-api',name:'Checkout API',release,status:release === 'v3.1.0' ? 'healthy' : 'degraded',error_rate:release === 'v3.1.0' ? 0.4 : 31,p95_ms:release === 'v3.1.0' ? 950 : 3900},metrics:{error_rate_pct:release === 'v3.1.0' ? 0.4 : 31,p95_latency_ms:release === 'v3.1.0' ? 950 : 3900,baseline_error_rate_pct:0.4,baseline_p95_latency_ms:950},logs:[{id:1,severity:'warning',message:'Issuer request timed out after 120 ms',at:'2026-10-29T09:02:00Z'}],deployments:[{id:'dep-311',version:'v3.1.1',deployed_at:'2026-10-29T08:59:00Z',change_description:'Reduce timeout to 120 ms',is_stable:0},{id:'dep-310',version:'v3.1.0',deployed_at:'2026-10-27T10:00:00Z',change_description:'Timeout 2500 ms',is_stable:1}],proposals:proposal ? [proposal] : [],audit,latest_run:runs.at(-1) || null}});
       if (path === '/api/remediation-assessment') return route.fulfill({json:{status:incidentStatus === 'open' ? 'supported' : 'insufficient_evidence',reason:'Matching timeout records support a proposal',observations:[],hypotheses:[],evidence_refs:[`incidents:${incidentId}`,'logs:1'],missing_evidence:[]}});
       if (path === '/api/agent-runs') return route.fulfill({json:{runs}});
       if (path === '/api/audit') return route.fulfill({json:{events:audit,next_before_id:null}});
@@ -75,9 +76,28 @@ test('reviewer needs a grant for each mocked Cominty message and sees the human 
   await page.getByRole('button',{name:'Refresh evidence'}).click();
   await page.getByRole('button',{name:'Continue same thread'}).click();
   await expect(page.getByText('Rollback proposal prop-review: executed')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Simulated recovery'})).toBeVisible();
   await expect(page.getByText('Simulated service recovered.')).toBeVisible();
   await expect(page.getByText('rollback executed',{exact:true}).first()).toBeVisible();
   expect(backend.posts).toBe(3);
+});
+
+test('expired session clears incident data from the reviewer view', async ({page}) => {
+  const backend = mockSession();
+  let expired = false;
+  await page.route('**/api/**', route => expired
+    ? route.fulfill({status:410,json:{detail:'Reviewer session unavailable or expired'}})
+    : backend.handle(route));
+  await page.goto('/');
+  await page.getByLabel('Reviewer credential').fill('reviewer-secret');
+  await page.getByRole('button',{name:'Open session'}).click();
+  await expect(page.getByText(incidentId).first()).toBeVisible();
+  expired = true;
+  await page.getByRole('button',{name:'Refresh evidence'}).click();
+  await expect(page.getByRole('heading',{name:'Investigate a fresh incident'})).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('expired');
+  await expect(page.getByText(incidentId)).toHaveCount(0);
+  await expect(page.getByLabel('Reviewer credential')).toBeEmpty();
 });
 
 test('invalid credential reveals no incident and makes no paid request', async ({page}) => {
@@ -100,4 +120,15 @@ test('mobile reviewer view has no horizontal overflow', async ({page}) => {
   await page.getByRole('button',{name:'Open session'}).click();
   await expect(page.getByRole('heading',{name:'Incident evidence'})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('authenticated reviewer screen passes WCAG checks', async ({page}) => {
+  const backend = mockSession();
+  await page.route('**/api/**', route => backend.handle(route));
+  await page.goto('/');
+  await page.getByLabel('Reviewer credential').fill('reviewer-secret');
+  await page.getByRole('button',{name:'Open session'}).click();
+  await expect(page.getByRole('heading',{name:'Incident evidence'})).toBeVisible();
+  const result = await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(result.violations).toEqual([]);
 });
