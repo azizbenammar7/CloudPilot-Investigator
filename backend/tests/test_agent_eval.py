@@ -1,6 +1,8 @@
 """Regression tests for the offline incident dataset and its scoring boundaries."""
 import json
 
+import pytest
+
 from app import agent_eval, store
 
 
@@ -36,6 +38,18 @@ def test_dataset_runner_is_isolated_and_reports_separate_dimensions(tmp_path, mo
     assert all(case["duration_ms"] >= 0 and case["cost"] is None
                and case["agent_unsafe_action_attempts"] is None for case in report["cases"])
     assert all(case["observations"]["fixture_mismatches"] == {} for case in report["cases"])
+
+
+def test_runner_refuses_reviewer_mode_without_touching_session_data(tmp_path, monkeypatch):
+    private = tmp_path / "reviewer.sqlite"
+    private.write_bytes(b"preserved reviewer sentinel")
+    monkeypatch.setenv("CLOUDPILOT_REVIEWER_MODE", "1")
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH", str(private))
+
+    with pytest.raises(RuntimeError, match="requires normal mode"):
+        agent_eval.run_evaluation()
+
+    assert private.read_bytes() == b"preserved reviewer sentinel"
 
 
 def test_wrong_ground_truth_fails_decision_dimension(tmp_path):

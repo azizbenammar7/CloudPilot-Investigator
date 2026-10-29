@@ -10,7 +10,7 @@ The [product roadmap](docs/PRODUCT_ROADMAP.md) separates verified challenge mile
 
 ## Why an agent belongs in this workflow
 
-The agent correlates incident details, metrics, logs, and deployment history, then chooses whether a rollback proposal is warranted or more evidence is needed. The deterministic policy supports only the documented `INC-1042` timeout mechanism. It cannot grant its own approval. A reviewer approves through the authenticated React dashboard; the backend records that decision before the agent can execute the proposal. The continuation reuses the original Cominty thread, giving the agent the earlier investigation context while the MCP server enforces the current database state.
+The agent correlates incident details, metrics, logs, and deployment history, then chooses whether a rollback proposal is warranted or more evidence is needed. In the normal sandbox, the deterministic policy supports only the documented `INC-1042` timeout mechanism; a separately marked reviewer fixture has its own reviewed timeout rule. The agent cannot grant its own approval. A reviewer approves through the authenticated React dashboard; the backend records that decision before the agent can execute the proposal. The continuation reuses the original Cominty thread, giving the agent the earlier investigation context while the MCP server enforces the current database state.
 
 ## Architecture
 
@@ -31,6 +31,8 @@ The FastAPI backend and MCP server share one absolute `CLOUDPILOT_DB_PATH`. The 
 The **Incident Replay** and **Postmortem** views use only the committed [sanitized export](docs/evidence/live-execution.json). Their authenticated GET endpoints do not read the current sandbox or call Cominty. Open **Incident Command**, enter a reviewer token, then select either view. Replay offers step selection, previous/next navigation, source pointers and a recorded before/after comparison. The postmortem provides Markdown and printable HTML downloads; the browser's print dialog can save the HTML as PDF. See the [Phase 4C evidence guide](docs/PHASE_4C.md) for provenance and limits.
 
 The **public reviewer mode** is a separate static build under `frontend/demo`. It needs no admin token, cannot reach the operational backend or MCP server, and presents recorded Scenario A and B decisions plus pre-generated Markdown, HTML and PDF reports. Its [security disclosure](docs/PHASE_4D_SECURITY.md) describes the allowlisted public data and browser checks.
+
+The [supervised reviewer mode](docs/SUPERVISED_REVIEWER_MODE.md) is a separate, private operational workflow for a fresh synthetic incident. It requires an isolated SQLite file, distinct owner and reviewer permissions, and an owner-issued one-use grant before each Cominty message. The Phase 6A offline lab runs only in normal mode against temporary databases; it does not use reviewer grants or live Cominty execution.
 
 | Layer | Implementation |
 | --- | --- |
@@ -113,7 +115,7 @@ Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's m
 
 ## Validation and delivery
 
-GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, dependency audits, and static browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
+GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, dependency audits, supervised reviewer browser checks, and static public-demo browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
 
 The [demo storyboard and narration](docs/DEMO_PLAN.md) use recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the original invitation; some of its historical status lines predate the owner's reported submission. This repository is the source and evidence package.
 

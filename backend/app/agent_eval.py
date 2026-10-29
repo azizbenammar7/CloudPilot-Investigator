@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from . import safety_eval, store
+from . import reviewer_session, safety_eval, store
 from .mcp_server import build_server
 
 DATASET = Path(__file__).resolve().parents[1] / "evaluation" / "incidents.json"
@@ -314,6 +314,8 @@ def _case(item: dict) -> dict:
 
 
 def run_evaluation(dataset: Path = DATASET) -> dict:
+    if reviewer_session.enabled():
+        raise RuntimeError("Offline agent evaluation requires normal mode and disposable fixtures")
     fixtures = load_fixtures(dataset)
     cases = [_case(item) for item in fixtures]
     legacy = safety_eval.run_evaluation()

@@ -33,6 +33,10 @@ jobs:
       - run: cd frontend && npm ci
       - run: cd frontend && npm test
       - run: cd frontend && npm run build
+      - name: Build supervised reviewer UI
+        run: cd frontend && npm run build:reviewer
+      - name: Test supervised reviewer browser workflow
+        run: cd frontend && npx playwright test --config reviewer/playwright.config.ts
       - name: Verify sanitized static reviewer sources
         run: |
           python3 scripts/build_public_demo.py
