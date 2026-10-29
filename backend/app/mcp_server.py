@@ -5,6 +5,7 @@ Run: python -m app.mcp_server --env-file ../.env
   .env.example and only binds a loopback address: the HTTPS tunnel (scripts/mcp_tunnel.sh) is the sole ingress.
 """
 import copy
+import hashlib
 import logging
 import os
 import sys
@@ -15,7 +16,7 @@ from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from . import store
+from . import store, reviewer_session
 from .mcp_auth import AuthConfig, CloudPilotOAuthProvider, ConfigError, LOOPBACK, SecurityMiddleware, load_config
 
 # The MCP protocol does not tell us who the caller is; "mcp-agent" records that the call
@@ -32,6 +33,10 @@ def _caller(ctx: Context) -> str:
         session, rpc = (ctx.headers or {}).get("mcp-session-id", "-")[:8], ctx.request_id
     except ValueError:  # Context is not available outside of a request
         session, rpc = "-", "-"
+    if reviewer_session.enabled():
+        # Request IDs and client IDs are untrusted input. Hash before persisting them in the audit.
+        digest = lambda value: hashlib.sha256(str(value).encode()).hexdigest()[:16] if value != "-" else "-"
+        return f"client={digest(token.client_id if token else '-')} session={digest(session)} rpc={digest(rpc)}"
     return f"client={token.client_id if token else '-'} session={session} rpc={rpc}"
 
 
@@ -39,38 +44,59 @@ def _record(ctx: Context, tool: str, **arguments):
     store.record_tool_call(ACTOR, tool, arguments, _caller(ctx))
 
 
-def get_incident(ctx: Context, incident_id: str = "INC-1042") -> dict:
+def _incident(incident_id: str | None) -> str:
+    if reviewer_session.enabled():
+        expected = reviewer_session.assert_active()["incident_id"]
+        if incident_id is not None and incident_id != expected:
+            raise ToolError("Incident is outside the reviewer session")
+        return expected
+    return incident_id or "INC-1042"
+
+
+def _service(service_id: str) -> str:
+    if reviewer_session.enabled() and service_id != "checkout-api":
+        raise ToolError("Service is outside the reviewer session")
+    return service_id
+
+
+def get_incident(ctx: Context, incident_id: str | None = None) -> dict:
     """Read the status and context of an incident. Read-only."""
+    incident_id = _incident(incident_id)
     _record(ctx, "get_incident", incident_id=incident_id)
     return store.get_incident(incident_id) or {"error":"incident not found"}
 
 
 def get_service_metrics(ctx: Context, service_id: str = "checkout-api") -> dict:
     """Read current checkout health metrics and the 24 h pre-incident baseline; read-only."""
+    _service(service_id)
     _record(ctx, "get_service_metrics", service_id=service_id)
     return store.get_metrics(service_id)
 
 
 def get_recent_logs(ctx: Context, service_id: str = "checkout-api") -> list[dict]:
     """Read up to 20 recent application logs (newest first, UTC timestamps); read-only."""
+    _service(service_id)
     _record(ctx, "get_recent_logs", service_id=service_id)
     return store.get_logs(service_id)
 
 
 def get_deployment_history(ctx: Context, service_id: str = "checkout-api") -> list[dict]:
     """Show recent releases and previously verified stable versions; read-only."""
+    _service(service_id)
     _record(ctx, "get_deployment_history", service_id=service_id)
     return store.get_deployments(service_id)
 
 
 def propose_rollback(ctx: Context, incident_id: str, target_release: str, reason: str) -> dict:
     """Create a rollback proposal in PENDING state; does NOT modify the service."""
+    _incident(incident_id)
     _record(ctx, "propose_rollback", incident_id=incident_id, target_release=target_release)
     return store.propose_rollback(incident_id, target_release, reason, actor=ACTOR)
 
 
-def get_rollback_proposals(ctx: Context, incident_id: str = "INC-1042") -> list[dict]:
+def get_rollback_proposals(ctx: Context, incident_id: str | None = None) -> list[dict]:
     """Check proposal approval state; read-only."""
+    incident_id = _incident(incident_id)
     _record(ctx, "get_rollback_proposals", incident_id=incident_id)
     return store.get_proposals(incident_id)
 
@@ -83,18 +109,21 @@ def execute_approved_rollback(ctx: Context, proposal_id: str) -> dict:
 
 def verify_service_health(ctx: Context, service_id: str = "checkout-api") -> dict:
     """Inspect service health AFTER an action, against the pre-incident baseline; never fabricate verification."""
+    _service(service_id)
     _record(ctx, "verify_service_health", service_id=service_id)
     return store.get_metrics(service_id)
 
 
 def assess_remediation(ctx: Context, incident_id: str, target_release: str) -> dict:
     """Read the deterministic rollback suitability check and its evidence references."""
+    _incident(incident_id)
     _record(ctx, "assess_remediation", incident_id=incident_id, target_release=target_release)
     return store.get_action_assessment(incident_id, target_release)
 
 
 def record_no_action(ctx: Context, incident_id: str, decision: Literal["needs_more_evidence", "no_action"], reason: str) -> dict:
     """Record an abstention or diagnostic request; this never changes service health."""
+    _incident(incident_id)
     _record(ctx, "record_no_action", incident_id=incident_id, decision=decision)
     return store.record_no_action(incident_id, decision, reason, actor=ACTOR)
 
@@ -163,6 +192,8 @@ if __name__ == "__main__":
         config = load_config()
     except ConfigError as error:
         sys.exit(f"MCP server not started: {error}")
+    if reviewer_session.enabled():
+        reviewer_session.assert_active()
     store.initialize(os.getenv("CLOUDPILOT_INCIDENT_ID", "INC-1042"))
     print(f"CloudPilot MCP: listening on http://{host}:{config.port}/mcp, public resource {config.resource_url}")
     # OAuth redirects can carry authorization codes in the URL. Keep them out of local access logs.
