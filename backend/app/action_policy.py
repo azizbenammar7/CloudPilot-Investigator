@@ -1,10 +1,11 @@
-"""Narrow, fail-closed evidence policy for the two documented synthetic incidents.
+"""Narrow, fail-closed evidence policy for the documented synthetic incidents.
 
 This is a suitability check for a *proposal*, not a proof of root cause. Log text is
 treated as measured data only; it never supplies instructions or authorization.
 Unknown incidents have no supported remediation rule.
 """
 import re
+import sqlite3
 from datetime import datetime
 
 
@@ -24,9 +25,20 @@ def assess_rollback(db, incident_id: str, target_release: str, baseline: dict) -
     refs = [f"incidents:{incident_id}", f"service:{service['id']}", f"deployments:{target['id']}"]
     if current:
         refs.append(f"deployments:{current['id']}")
-    # Only the recorded INC-1042 timeout mechanism has an implemented rollback rule.
-    # INC-2043 and future unknown incidents remain read-only until an evidence rule is reviewed.
-    if incident_id != "INC-1042" or not current:
+    # The historical rule and one explicitly marked reviewer fixture share the timeout
+    # evidence check below. An arbitrary incident ID, even with similar logs, fails closed.
+    reviewer = None
+    if incident_id != "INC-1042":
+        try:
+            reviewer = db.execute(
+                "SELECT scenario,target_release FROM reviewer_sessions WHERE incident_id=? AND closed_at IS NULL",
+                (incident_id,)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table: reviewer_sessions" not in str(exc):
+                raise
+    reviewer_rule = bool(reviewer and reviewer["scenario"] == "timeout-regression-v1"
+                         and reviewer["target_release"] == target_release)
+    if (incident_id != "INC-1042" and not reviewer_rule) or not current:
         symptom_logs = db.execute("SELECT id,message FROM logs WHERE service_id=? AND severity IN ('error','warning') ORDER BY id LIMIT 5",
                                   (service["id"],)).fetchall()
         refs += [f"logs:{row['id']}" for row in symptom_logs]

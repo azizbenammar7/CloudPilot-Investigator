@@ -3,13 +3,16 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import evidence, replay, store
+from . import evidence, replay, store, reviewer_session
 
 log = logging.getLogger("cloudpilot")
 # One agent run at a time: protects Cominty credits from double clicks and keeps runs ordered.
@@ -26,22 +29,54 @@ def active_incident_id() -> str:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if reviewer_session.enabled():
+        reviewer_session.assert_active()
+        owner = os.getenv("CLOUDPILOT_ADMIN_TOKEN", "")
+        reviewer = os.getenv("CLOUDPILOT_REVIEWER_TOKEN", "")
+        if len(owner) < 32 or len(reviewer) < 32 or owner == reviewer or not os.getenv("CLOUDPILOT_REVIEWER_ID"):
+            raise RuntimeError("Reviewer mode requires distinct owner and reviewer credentials")
     store.initialize(active_incident_id())
     yield
 
 
 app = FastAPI(title="CloudPilot AI", version="0.1.0", lifespan=lifespan)
-origins = [s.strip() for s in os.getenv("CLOUDPILOT_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if s.strip()]
+
+
+@app.middleware("http")
+async def reviewer_headers(request, call_next):
+    response = await call_next(request)
+    if reviewer_session.enabled():
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        if os.getenv("CLOUDPILOT_REVIEWER_SERVE_UI") == "1":
+            response.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; "
+                                                           "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+                                                           "form-action 'none'; frame-ancestors 'none'")
+    return response
+
+
+@app.exception_handler(reviewer_session.ReviewerSessionError)
+async def session_unavailable(_, __):
+    return JSONResponse({"detail": "Reviewer session unavailable or expired"}, status_code=410)
+origins = [] if reviewer_session.enabled() else [s.strip() for s in os.getenv("CLOUDPILOT_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if s.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["X-Demo-Token", "Content-Type"])
 
 
 def require_admin(x_demo_token: str | None = Header(default=None)):
     import secrets
-    configured = os.getenv("CLOUDPILOT_ADMIN_TOKEN")
+    configured = os.getenv("CLOUDPILOT_REVIEWER_TOKEN" if reviewer_session.enabled() else "CLOUDPILOT_ADMIN_TOKEN")
     if not configured:
         raise HTTPException(503, "Administrator action token not configured")
     if not x_demo_token or not secrets.compare_digest(x_demo_token, configured):
-        raise HTTPException(403, "Administrator token required")
+        raise HTTPException(403, "Reviewer access required" if reviewer_session.enabled() else "Administrator token required")
+    return os.getenv("CLOUDPILOT_REVIEWER_ID") if reviewer_session.enabled() else None
+
+
+def reviewer_gate(x_demo_token: str | None = Header(default=None)):
+    if reviewer_session.enabled():
+        return require_admin(x_demo_token)
 
 
 class Decision(BaseModel):
@@ -56,10 +91,11 @@ class ProposalInput(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok", "agent_configured": bool(os.getenv("COMINTY_API_KEY") and os.getenv("COMINTY_USER_ID") and os.getenv("COMINTY_AGENT_ID"))}
+    return {"status":"ok", "reviewer_mode":reviewer_session.enabled(),
+            "agent_configured": not reviewer_session.enabled() and bool(os.getenv("COMINTY_API_KEY") and os.getenv("COMINTY_USER_ID") and os.getenv("COMINTY_AGENT_ID"))}
 
 
-@app.get("/api/dashboard")
+@app.get("/api/dashboard", dependencies=[Depends(reviewer_gate)])
 def dashboard():
     incident_id = active_incident_id()
     incident = store.get_incident(incident_id)
@@ -76,6 +112,32 @@ def dashboard():
             "latest_run":latest}
 
 
+@app.get("/api/reviewer-session", dependencies=[Depends(require_admin)])
+def session_info():
+    if not reviewer_session.enabled():
+        raise HTTPException(404, "Reviewer mode is disabled")
+    return {**store.reviewer_session_info(os.environ["CLOUDPILOT_REVIEWER_ID"]),
+            "agent_configured": bool(os.getenv("COMINTY_API_KEY") and os.getenv("COMINTY_USER_ID") and os.getenv("COMINTY_AGENT_ID"))}
+
+
+@app.get("/api/remediation-assessment", dependencies=[Depends(require_admin)])
+def remediation_assessment():
+    if not reviewer_session.enabled():
+        raise HTTPException(404, "Reviewer mode is disabled")
+    session = reviewer_session.assert_active()
+    return store.get_action_assessment(session["incident_id"], session["target_release"])
+
+
+@app.get("/api/audit", dependencies=[Depends(require_admin)])
+def complete_audit(before_id: int | None = None):
+    if not reviewer_session.enabled():
+        raise HTTPException(404, "Reviewer mode is disabled")
+    if before_id is not None and before_id < 1:
+        raise HTTPException(400, "Invalid audit cursor")
+    rows = store.audit_page(before_id)
+    return {"events": rows, "next_before_id": rows[-1]["id"] if len(rows) == 100 else None}
+
+
 @app.get("/api/agent-runs", dependencies=[Depends(require_admin)])
 def agent_runs():
     return {"runs":store.all_agent_runs()}
@@ -83,6 +145,8 @@ def agent_runs():
 
 @app.get("/api/evidence")
 def verified_evidence():
+    if reviewer_session.enabled():
+        raise HTTPException(404, "Historical verifier is unavailable in reviewer mode")
     if active_incident_id() != "INC-1042":
         raise HTTPException(409, "Recorded evidence verifier covers INC-1042 only; use assess_remediation for this incident")
     # Only structured record checks are public. Run summaries, traces and costs stay on the protected route.
@@ -96,25 +160,31 @@ def investigation_decisions():
 
 @app.get("/api/recorded-replay", dependencies=[Depends(require_admin)])
 def recorded_replay():
+    if reviewer_session.enabled():
+        raise HTTPException(404, "Historical replay is unavailable in reviewer mode")
     # The committed sanitized export is the only source. No private sandbox or Cominty access.
     return replay.build_replay()
 
 
 @app.get("/api/recorded-postmortem.md", dependencies=[Depends(require_admin)])
 def recorded_postmortem_markdown():
+    if reviewer_session.enabled():
+        raise HTTPException(404, "Historical report is unavailable in reviewer mode")
     return PlainTextResponse(replay.markdown_report(), headers={"Content-Disposition":
         'attachment; filename="INC-1042-postmortem.md"'})
 
 
 @app.get("/api/recorded-postmortem.html", dependencies=[Depends(require_admin)])
 def recorded_postmortem_html():
+    if reviewer_session.enabled():
+        raise HTTPException(404, "Historical report is unavailable in reviewer mode")
     return HTMLResponse(replay.html_report(), headers={"Content-Security-Policy":
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"})
 
 
-@app.post("/api/proposals/{proposal_id}/decision", dependencies=[Depends(require_admin)])
-def decision(proposal_id: str, payload: Decision):
-    response = store.decide_proposal(proposal_id, payload.approve)
+@app.post("/api/proposals/{proposal_id}/decision")
+def decision(proposal_id: str, payload: Decision, reviewer_id: str | None = Depends(require_admin)):
+    response = store.decide_proposal(proposal_id, payload.approve, reviewer_id=reviewer_id)
     if "error" in response:
         raise HTTPException(409, response["error"])
     return response
@@ -122,6 +192,8 @@ def decision(proposal_id: str, payload: Decision):
 
 @app.post("/api/reset", dependencies=[Depends(require_admin)])
 def reset():
+    if reviewer_session.enabled():
+        raise HTTPException(404, "Reset is unavailable in reviewer mode")
     if active_incident_id() != "INC-1042":
         raise HTTPException(409, "Scenario B database must be discarded and reseeded explicitly")
     response = store.reset_sandbox()
@@ -134,6 +206,8 @@ def reset():
 # Agents must use the MCP version of propose_rollback for the challenge.
 @app.post("/api/test/proposal", dependencies=[Depends(require_admin)])
 def test_proposal(payload: ProposalInput):
+    if reviewer_session.enabled():
+        raise HTTPException(404, "Test proposal is unavailable in reviewer mode")
     response = store.propose_rollback(payload.incident_id,payload.target_release,payload.reason,actor="local-test")
     if "error" in response:
         raise HTTPException(409,response["error"])
@@ -334,3 +408,10 @@ async def continue_investigation(thread_id: str):
     if not store.known_thread(thread_id):
         raise HTTPException(404,"Unknown investigation thread")
     return await _exclusive_run(thread_id)
+
+
+if reviewer_session.enabled() and os.getenv("CLOUDPILOT_REVIEWER_SERVE_UI") == "1":
+    reviewer_ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-reviewer"
+    if not (reviewer_ui / "index.html").is_file():
+        raise RuntimeError("Build the reviewer UI before enabling local serving")
+    app.mount("/", StaticFiles(directory=reviewer_ui, html=True), name="reviewer-ui")
