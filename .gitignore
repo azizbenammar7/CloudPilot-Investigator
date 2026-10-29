@@ -12,6 +12,7 @@ venv/
 node_modules/
 frontend/dist/
 frontend/dist-demo/
+frontend/dist-reviewer/
 frontend/test-results/
 frontend/playwright-report/
 *.pyc

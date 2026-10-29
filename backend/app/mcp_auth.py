@@ -17,6 +17,7 @@ import contextvars
 import hashlib
 import hmac
 import html
+import ipaddress
 import logging
 import os
 import secrets
@@ -36,6 +37,7 @@ from mcp.server.auth.provider import (AccessToken, AuthorizationCode, Authorizat
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from . import reviewer_session
 
 log = logging.getLogger("cloudpilot.mcp_auth")
 
@@ -125,10 +127,18 @@ def load_config(env=os.environ) -> AuthConfig:
                       if u.strip())
     if not redirects or any(urlsplit(u).scheme != "https" and urlsplit(u).hostname not in LOOPBACK for u in redirects):
         raise ConfigError("CLOUDPILOT_MCP_OAUTH_REDIRECT_URIS must be https URLs")
+    auth_path = Path(env.get("CLOUDPILOT_MCP_AUTH_DB_PATH", "mcp_auth.db"))
+    if reviewer_session.enabled():
+        reviewer_session.assert_active()
+        if redirects != (COMINTY_CALLBACK,) or env.get("CLOUDPILOT_MCP_ALLOW_DCR", "") == "1":
+            raise ConfigError("Reviewer MCP requires the fixed Cominty callback and disabled client registration")
+        root = Path(os.environ["CLOUDPILOT_REVIEWER_DATA_ROOT"]).resolve()
+        if not auth_path.is_absolute() or auth_path.resolve().parent != root or auth_path == reviewer_session.configured_path():
+            raise ConfigError("Reviewer OAuth storage must be a separate private session file")
     return AuthConfig(public_url=public_url, client_id=env["CLOUDPILOT_MCP_OAUTH_CLIENT_ID"].strip(),
                       client_secret=secret, admin_token=env["CLOUDPILOT_ADMIN_TOKEN"].strip(), redirect_uris=redirects,
                       allow_dcr=env.get("CLOUDPILOT_MCP_ALLOW_DCR", "") == "1",
-                      db_path=Path(env.get("CLOUDPILOT_MCP_AUTH_DB_PATH", "mcp_auth.db")),
+                      db_path=auth_path,
                       port=int(env.get("CLOUDPILOT_MCP_PORT", "8001")))
 
 
@@ -155,6 +165,11 @@ class CloudPilotOAuthProvider:
     def _db(self):
         path = self.config.db_path
         path.parent.mkdir(parents=True, exist_ok=True)
+        if reviewer_session.enabled() and not path.exists():
+            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(descriptor)
+        if reviewer_session.enabled() and (path.is_symlink() or path.stat().st_mode & 0o077):
+            raise ConfigError("Reviewer OAuth storage must have private permissions")
         db = sqlite3.connect(path, timeout=15)
         db.row_factory = sqlite3.Row
         try:
@@ -355,6 +370,17 @@ class SecurityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        if reviewer_session.enabled():
+            try:
+                reviewer_session.assert_active()
+            except reviewer_session.ReviewerSessionError:
+                return await PlainTextResponse("Reviewer session closed", status_code=410)(scope, receive, send)
+            try:
+                local_peer = ipaddress.ip_address(scope.get("client", (None,))[0]).is_loopback
+            except (ValueError, TypeError):
+                local_peer = False
+            if not local_peer:
+                return await PlainTextResponse("Reviewer MCP accepts loopback clients only", status_code=403)(scope, receive, send)
         headers = Headers(scope=scope)
         if headers.get("host") not in self.allowed_hosts:
             return await PlainTextResponse("Invalid Host header", status_code=421)(scope, receive, send)

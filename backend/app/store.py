@@ -3,10 +3,12 @@ import json
 import os
 import sqlite3
 import uuid
+import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .action_policy import assess_rollback
+from . import reviewer_session
 
 
 def now() -> str:
@@ -16,18 +18,28 @@ def now() -> str:
 # Checkout health in the 24 h before v2.4.1: what an approved rollback restores and what recovery is
 # verified against. p95 sits in the 420-700 ms band of slow provider authorizations plus app overhead.
 BASELINE = {"error_rate_pct": 0.3, "p95_latency_ms": 720}
+REVIEWER_BASELINE = {"error_rate_pct": 0.4, "p95_latency_ms": 950}
+
+
+def baseline() -> dict:
+    return REVIEWER_BASELINE if reviewer_session.enabled() else BASELINE
 
 
 def db_path() -> Path:
+    if reviewer_session.enabled():
+        return reviewer_session.configured_path()
     return Path(os.environ.get("CLOUDPILOT_DB_PATH", "cloudpilot.db"))
 
 
 @contextmanager
-def conn(write: bool = False):
+def conn(write: bool = False, allow_expired: bool = False):
     """write=True takes SQLite's write lock up front (BEGIN IMMEDIATE), so a
     check-then-update sequence cannot interleave with another writer."""
+    if reviewer_session.enabled():
+        reviewer_session.assert_active(allow_expired=allow_expired)
     path = db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not reviewer_session.enabled():
+        path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
@@ -44,6 +56,13 @@ def conn(write: bool = False):
 
 
 def initialize(scenario: str = "INC-1042"):
+    # A missing reviewer-mode flag must not let the ordinary reset/API paths open a
+    # private reviewer fixture. This read-only marker check runs before migrations.
+    path = db_path()
+    if not reviewer_session.enabled() and path.is_file():
+        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as existing:
+            if existing.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewer_sessions'").fetchone():
+                raise ValueError("Reviewer database requires CLOUDPILOT_REVIEWER_MODE=1")
     with conn() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS service (
@@ -100,9 +119,32 @@ def initialize(scenario: str = "INC-1042"):
         for column in ("message_id", "outcome", "cost", "questions"):  # cost and questions hold JSON
             if column not in run_columns:
                 db.execute(f"ALTER TABLE agent_runs ADD COLUMN {column} TEXT")
+        if scenario == "empty" or reviewer_session.enabled():
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS reviewer_sessions (
+              id TEXT PRIMARY KEY, incident_id TEXT NOT NULL UNIQUE, scenario TEXT NOT NULL,
+              target_release TEXT NOT NULL, expires_at TEXT NOT NULL, closed_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS run_grants (
+              id TEXT PRIMARY KEY, session_id TEXT NOT NULL, incident_id TEXT NOT NULL,
+              reviewer_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('investigate','continue')),
+              expires_at TEXT NOT NULL, consumed_at TEXT, run_id INTEGER
+            );
+            """)
+            if "principal" not in {r["name"] for r in db.execute("PRAGMA table_info(audit)")}:
+                db.execute("ALTER TABLE audit ADD COLUMN principal TEXT")
+            if "run_id" not in {r["name"] for r in db.execute("PRAGMA table_info(audit)")}:
+                db.execute("ALTER TABLE audit ADD COLUMN run_id INTEGER")
+            for column in ("session_id", "incident_id", "reviewer_id", "grant_id"):
+                if column not in {r["name"] for r in db.execute("PRAGMA table_info(agent_runs)")}:
+                    db.execute(f"ALTER TABLE agent_runs ADD COLUMN {column} TEXT")
         existing = db.execute("SELECT count(*) FROM service").fetchone()[0]
         if not existing:
-            if scenario == "INC-2043":
+            if reviewer_session.enabled():
+                raise ValueError("Reviewer fixture must be created before startup")
+            if scenario == "empty":
+                pass
+            elif scenario == "INC-2043":
                 _seed_external_dependency(db)
             elif scenario == "INC-1042":
                 _seed(db)
@@ -160,8 +202,42 @@ def _seed_external_dependency(db):
     _audit(db, "system", "incident_seeded", "Incident INC-2043 initialized in isolated scenario database")
 
 
-def _audit(db, actor: str, action: str, detail: str):
-    db.execute("INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)", (now(), actor, action, detail))
+def create_reviewer_fixture(incident_id: str, session_id: str, expires_at: str):
+    """Seed only an already exclusively created, empty SQLite file."""
+    if reviewer_session.enabled() or not re.fullmatch(r"INC-R-[A-F0-9]{8}", incident_id):
+        raise ValueError("A fresh reviewer incident ID is required")
+    if not db_path().is_file() or db_path().stat().st_size != 0:
+        raise ValueError("Reviewer fixture requires an empty exclusively created file")
+    initialize("empty")
+    with conn(write=True) as db:
+        if db.execute("SELECT 1 FROM service UNION SELECT 1 FROM reviewer_sessions LIMIT 1").fetchone():
+            raise ValueError("Reviewer fixture database is not empty")
+        t0 = datetime.now(timezone.utc)
+        stamp = lambda seconds: (t0 - timedelta(seconds=seconds)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        db.execute("INSERT INTO reviewer_sessions VALUES (?,?,?,?,?,NULL)",
+                   (session_id, incident_id, "timeout-regression-v1", "v3.1.0", expires_at))
+        db.execute("INSERT INTO service VALUES (?,?,?,?,?,?)", ("checkout-api", "Checkout API", "v3.1.1", "degraded", 31.0, 3900))
+        db.execute("INSERT INTO incidents VALUES (?,?,?,?,?,?)",
+                   (incident_id, "checkout-api", "Synthetic checkout timeouts after a release", "open", stamp(810), stamp(580)))
+        db.executemany("INSERT INTO deployments VALUES (?,?,?,?,?,?)", [
+            ("rev-dep-311", "checkout-api", "v3.1.1", stamp(840), "Reduce payment gateway timeout to 120 ms", 0),
+            ("rev-dep-310", "checkout-api", "v3.1.0", stamp(2 * 86400), "Payment gateway timeout 2500 ms", 1),
+        ])
+        db.executemany("INSERT INTO logs (service_id,severity,message,at) VALUES (?,?,?,?)", [
+            ("checkout-api", "warning", "Issuer request attempt 1 timed out after 120 ms", stamp(825)),
+            ("checkout-api", "error", "Issuer request attempt 2 timed out after 120 ms; checkout failed", stamp(810)),
+            ("checkout-api", "info", "Provider authorization latency: slow routes 500-900 ms", stamp(700)),
+            ("checkout-api", "warning", "Checkout errors 31% and p95 latency 3900 ms", stamp(600)),
+        ])
+        _audit(db, "system", "incident_seeded", f"Fresh synthetic reviewer incident {incident_id}")
+
+
+def _audit(db, actor: str, action: str, detail: str, principal: str | None = None, run_id: int | None = None):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewer_sessions'").fetchone():
+        db.execute("INSERT INTO audit (at, actor, action, detail, principal, run_id) VALUES (?,?,?,?,?,?)",
+                   (now(), actor, action, detail, principal, run_id))
+    else:
+        db.execute("INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)", (now(), actor, action, detail))
 
 
 def _one(query: str, args=()):
@@ -190,7 +266,7 @@ def get_metrics(service_id="checkout-api"):
     if not service:
         return {"error": "unknown service"}
     return {"service_id": service_id, "error_rate_pct": service["error_rate"], "p95_latency_ms": service["p95_ms"], "status": service["status"],
-            "baseline_error_rate_pct": BASELINE["error_rate_pct"], "baseline_p95_latency_ms": BASELINE["p95_latency_ms"]}
+            "baseline_error_rate_pct": baseline()["error_rate_pct"], "baseline_p95_latency_ms": baseline()["p95_latency_ms"]}
 
 
 def get_logs(service_id="checkout-api"):
@@ -208,10 +284,12 @@ def get_proposals(incident_id="INC-1042"):
 def get_action_assessment(incident_id: str, target_release: str) -> dict:
     initialize()
     with conn() as db:
-        return assess_rollback(db, incident_id, target_release, BASELINE)
+        return assess_rollback(db, incident_id, target_release, baseline())
 
 
 def record_no_action(incident_id: str, decision: str, reason: str, actor: str = "mcp-agent") -> dict:
+    if reviewer_session.enabled() and incident_id != reviewer_session.assert_active()["incident_id"]:
+        return {"error": "incident outside reviewer session"}
     if decision not in ("needs_more_evidence", "no_action") or not reason.strip() or len(reason) > 2000:
         return {"error": "decision and reason are required"}
     initialize()
@@ -227,7 +305,7 @@ def record_no_action(incident_id: str, decision: str, reason: str, actor: str = 
         target = db.execute("SELECT version FROM deployments WHERE service_id=? AND is_stable=1 ORDER BY deployed_at DESC LIMIT 1",
                             (incident["service_id"],)).fetchone()
         candidate = target["version"] if target else (current["release"] if current else "")
-        assessment = assess_rollback(db, incident_id, candidate, BASELINE)
+        assessment = assess_rollback(db, incident_id, candidate, baseline())
         refs = assessment["evidence_refs"]
         ts = now()
         db.execute("INSERT INTO investigation_decisions (incident_id,decision,reason,evidence_refs,created_at,created_by) VALUES (?,?,?,?,?,?)",
@@ -249,12 +327,72 @@ def audit_log():
     return _many("SELECT * FROM audit ORDER BY id DESC LIMIT 50")
 
 
+def audit_page(before_id: int | None = None, limit: int = 100) -> list[dict]:
+    if limit < 1 or limit > 100:
+        raise ValueError("Audit page limit must be 1-100")
+    return _many("SELECT * FROM audit WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+                 (before_id, before_id, limit))
+
+
 def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = "client=- session=- rpc=-"):
     """Server-side evidence that a tool was really invoked, independent of any agent trace.
     `caller` correlates the row with the OAuth client and MCP session; it must never contain credentials."""
     initialize()
     with conn(write=True) as db:
-        _audit(db, actor, "tool_call", f"{tool} {json.dumps(arguments, sort_keys=True)[:500]} {caller}")
+        active = db.execute("SELECT id FROM agent_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
+        # Arbitrary MCP arguments may contain credentials supplied by a caller. Reviewer audit
+        # records the tool, caller digest and run; state-changing tools have separate policy events.
+        detail = f"{tool} {caller}" if reviewer_session.enabled() else f"{tool} {json.dumps(arguments, sort_keys=True)[:500]} {caller}"
+        _audit(db, actor, "tool_call", detail,
+               principal=caller, run_id=active["id"] if active else None)
+
+
+def reviewer_session_info(reviewer_id: str) -> dict:
+    session = reviewer_session.assert_active()
+    with conn() as db:
+        grants = [r["kind"] for r in db.execute(
+            "SELECT kind FROM run_grants WHERE session_id=? AND reviewer_id=? AND consumed_at IS NULL AND expires_at>?",
+            (session["id"], reviewer_id, now()))]
+    return {**session, "grants": grants}
+
+
+def issue_run_grant(kind: str, reviewer_id: str, lifetime_minutes: int = 10) -> dict:
+    """Called only by the local owner CLI; a grant authorizes one message, not an amount of money."""
+    if not reviewer_session.enabled() or kind not in ("investigate", "continue") or not 1 <= lifetime_minutes <= 60:
+        raise ValueError("Invalid reviewer grant")
+    session = reviewer_session.assert_active()
+    expiry = (datetime.now(timezone.utc) + timedelta(minutes=lifetime_minutes)).isoformat()
+    with conn(write=True) as db:
+        latest = db.execute("SELECT thread_id,status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
+        active_incident = db.execute("SELECT status FROM incidents WHERE id=?", (session["incident_id"],)).fetchone()
+        if not active_incident or active_incident["status"] != "open":
+            raise ValueError("The reviewer incident is no longer open")
+        if latest and latest["status"] in ("running", "interrupted"):
+            raise ValueError("Resolve the latest Cominty run before issuing a grant")
+        if kind == "investigate" and latest:
+            raise ValueError("This session already has an investigation; use its thread")
+        if kind == "continue" and (not latest or not latest["thread_id"] or latest["status"] != "success"):
+            raise ValueError("A successful known investigation is required for continuation")
+        existing = db.execute("SELECT 1 FROM run_grants WHERE session_id=? AND consumed_at IS NULL AND expires_at>?",
+                              (session["id"], now())).fetchone()
+        if existing:
+            raise ValueError("An active grant already exists")
+        grant_id = "grant-" + uuid.uuid4().hex
+        db.execute("INSERT INTO run_grants (id,session_id,incident_id,reviewer_id,kind,expires_at) VALUES (?,?,?,?,?,?)",
+                   (grant_id, session["id"], session["incident_id"], reviewer_id, kind, expiry))
+        _audit(db, "owner", "run_grant_issued", f"{kind} for {session['incident_id']}", principal="owner")
+    return {"id": grant_id, "kind": kind, "expires_at": expiry}
+
+
+def close_reviewer_session() -> None:
+    """Revoke application access without deleting the evidence or OAuth records."""
+    session = reviewer_session.assert_active(allow_expired=True)
+    with conn(write=True, allow_expired=True) as db:
+        latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
+        if latest and latest["status"] in ("running", "interrupted"):
+            raise ValueError("Reconcile the unresolved Cominty run before closing")
+        db.execute("UPDATE reviewer_sessions SET closed_at=? WHERE id=? AND closed_at IS NULL", (now(), session["id"]))
+        _audit(db, "owner", "reviewer_session_closed", session["id"], principal="owner")
 
 
 def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str = "",
@@ -264,17 +402,22 @@ def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str
     """`status` is how the Cominty run ended (running, success, failed, interrupted); `outcome` is what the sandbox
     state shows afterwards (see run_outcome). They are recorded separately so neither stands in for the other.
     With `run_id`, the row saved as "running" when Cominty accepted the message is finalized in place."""
-    initialize()
+    if not reviewer_session.enabled():
+        initialize()
+    elif run_id is None:
+        raise ValueError("Reviewer runs require a reserved grant")
     values = (thread_id, kind, status, summary, json.dumps(trace or []), error, message_id, outcome,
               None if cost is None else json.dumps(cost), json.dumps(questions or []))
-    with conn(write=True) as db:
+    with conn(write=True, allow_expired=reviewer_session.enabled()) as db:
         if run_id is None:
             run_id = db.execute(
                 "INSERT INTO agent_runs (thread_id,kind,status,summary,trace,error,message_id,outcome,cost,questions,created_at)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?)", values + (now(),)).lastrowid
         else:
-            db.execute("UPDATE agent_runs SET thread_id=?,kind=?,status=?,summary=?,trace=?,error=?,message_id=?,outcome=?,"
-                       "cost=?,questions=? WHERE id=?", values + (run_id,))
+            updated = db.execute("UPDATE agent_runs SET thread_id=?,kind=?,status=?,summary=?,trace=?,error=?,message_id=?,outcome=?,"
+                                 "cost=?,questions=? WHERE id=?", values + (run_id,))
+            if updated.rowcount != 1:
+                raise ValueError("Reserved run not found")
         _audit(db, "backend", f"agent_run_{status}",
                f"{kind} thread={thread_id or '-'} message={message_id or '-'} outcome={outcome or '-'}")
         return {"id": run_id}
@@ -288,8 +431,20 @@ def reserve_agent_run(thread_id: str | None, kind: str, incident_id: str = "INC-
     """
     initialize()
     with conn(write=True) as db:
+        session = reviewer_session.assert_active() if reviewer_session.enabled() else None
+        reviewer_id = os.getenv("CLOUDPILOT_REVIEWER_ID", "reviewer") if session else None
+        if session and incident_id != session["incident_id"]:
+            return None
+        if session:
+            active_incident = db.execute("SELECT status FROM incidents WHERE id=?", (incident_id,)).fetchone()
+            if not active_incident or active_incident["status"] != "open":
+                return None
         latest = db.execute("SELECT thread_id,status,outcome,created_at FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
         if latest and latest["status"] in ("running", "interrupted"):
+            return None
+        if session and ((kind == "investigate" and latest) or
+                        (kind == "continue" and (not latest or latest["status"] != "success" or
+                                                 latest["thread_id"] != thread_id))):
             return None
         if kind == "investigate" and latest and latest["status"] == "success" and latest["thread_id"]:
             if latest["outcome"] in ("proposal_pending", "incomplete", "needs_more_evidence", "no_action"):
@@ -300,9 +455,27 @@ def reserve_agent_run(thread_id: str | None, kind: str, incident_id: str = "INC-
                 (incident_id, latest["created_at"])).fetchone()
             if decision:
                 return None
-        return db.execute(
-            "INSERT INTO agent_runs (thread_id,kind,status,created_at) VALUES (?,?,'running',?)",
-            (thread_id, kind, now())).lastrowid
+        grant = None
+        if session:
+            grant = db.execute(
+                "SELECT id FROM run_grants WHERE session_id=? AND incident_id=? AND reviewer_id=? AND kind=? "
+                "AND consumed_at IS NULL AND expires_at>? ORDER BY expires_at LIMIT 1",
+                (session["id"], incident_id, reviewer_id, kind, now())).fetchone()
+            if not grant:
+                return None
+        if session:
+            run_id = db.execute(
+                "INSERT INTO agent_runs (thread_id,kind,status,created_at,session_id,incident_id,reviewer_id,grant_id) "
+                "VALUES (?,?,'running',?,?,?,?,?)",
+                (thread_id, kind, now(), session["id"], incident_id, reviewer_id, grant["id"])).lastrowid
+        else:
+            run_id = db.execute("INSERT INTO agent_runs (thread_id,kind,status,created_at) VALUES (?,?,'running',?)",
+                                (thread_id, kind, now())).lastrowid
+        if grant:
+            db.execute("UPDATE run_grants SET consumed_at=?,run_id=? WHERE id=? AND consumed_at IS NULL",
+                       (now(), run_id, grant["id"]))
+            _audit(db, "reviewer", "run_grant_consumed", f"{kind} run={run_id}", principal=reviewer_id, run_id=run_id)
+        return run_id
 
 
 def _run_row(row) -> dict | None:
@@ -326,6 +499,10 @@ def all_agent_runs() -> list[dict]:
 
 
 def known_thread(thread_id: str) -> bool:
+    if reviewer_session.enabled():
+        session = reviewer_session.assert_active()
+        return _one("SELECT 1 AS ok FROM agent_runs WHERE thread_id=? AND session_id=? LIMIT 1",
+                    (thread_id, session["id"])) is not None
     return _one("SELECT 1 AS ok FROM agent_runs WHERE thread_id=? LIMIT 1", (thread_id,)) is not None
 
 
@@ -358,8 +535,9 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
     rejected_no_action (continuation only) a rejection was waiting when this run began, no agent proposal is still
                        pending, and nothing was approved or rolled back
     incomplete         none of the above (e.g. the step cap ended the run, or an approved rollback was not executed)"""
-    initialize()
-    with conn() as db:
+    if not reviewer_session.enabled():
+        initialize()
+    with conn(allow_expired=reviewer_session.enabled()) as db:
         incident = db.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
         if not incident:
             return "incomplete"
@@ -372,7 +550,7 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
             "AND created_at>=? ORDER BY id DESC", (incident_id, since))]
     executed = [p["target_release"] for p in proposals if p["status"] == "executed" and p["updated_at"] >= since]
     if (executed and service["release"] in executed and service["status"] == "healthy" and incident["status"] == "resolved"
-            and service["error_rate"] <= BASELINE["error_rate_pct"] and service["p95_ms"] <= BASELINE["p95_latency_ms"]):
+            and service["error_rate"] <= baseline()["error_rate_pct"] and service["p95_ms"] <= baseline()["p95_latency_ms"]):
         return "rollback_executed"
     agent_pending = [p for p in proposals if p["status"] == "pending" and p["created_by"] == "mcp-agent"]
     if any(p["created_at"] >= since for p in agent_pending):
@@ -389,6 +567,8 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
 
 
 def propose_rollback(incident_id: str, target_release: str, reason: str, actor: str = "mcp-agent") -> dict:
+    if reviewer_session.enabled() and incident_id != reviewer_session.assert_active()["incident_id"]:
+        return {"error": "incident outside reviewer session"}
     initialize()
     if not reason.strip() or len(reason) > 2000:
         return {"error": "reason must be 1-2000 characters"}
@@ -404,7 +584,7 @@ def propose_rollback(incident_id: str, target_release: str, reason: str, actor: 
             return {"error": "service not found"}
         if current["release"] == target_release:
             return {"error": "target is already active"}
-        assessment = assess_rollback(db, incident_id, target_release, BASELINE)
+        assessment = assess_rollback(db, incident_id, target_release, baseline())
         if assessment["status"] != "supported":
             return {"error": assessment["reason"], "decision": assessment["status"],
                     "evidence_refs": assessment["evidence_refs"], "missing_evidence": assessment["missing_evidence"]}
@@ -421,9 +601,11 @@ def propose_rollback(incident_id: str, target_release: str, reason: str, actor: 
                 "created_at":ts,"updated_at":ts,"created_by":actor}
 
 
-def decide_proposal(proposal_id: str, approve: bool) -> dict:
+def decide_proposal(proposal_id: str, approve: bool, reviewer_id: str | None = None) -> dict:
     """ONLY call from authenticated human-facing route (never expose as an MCP tool)."""
     initialize()
+    if reviewer_session.enabled() and not reviewer_id:
+        return {"error": "authenticated human reviewer required"}
     with conn(write=True) as db:
         if approve:
             latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
@@ -432,15 +614,17 @@ def decide_proposal(proposal_id: str, approve: bool) -> dict:
         row = db.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
         if not row:
             return {"error":"proposal not found"}
+        if reviewer_session.enabled() and row["incident_id"] != reviewer_session.assert_active()["incident_id"]:
+            return {"error": "proposal outside reviewer session"}
         if row["status"] != "pending":
             return {"error": "proposal is not pending"}
         if approve:
-            assessment = assess_rollback(db, row["incident_id"], row["target_release"], BASELINE)
+            assessment = assess_rollback(db, row["incident_id"], row["target_release"], baseline())
             if assessment["status"] != "supported":
                 return {"error": assessment["reason"], "decision": assessment["status"]}
         status = "approved" if approve else "rejected"
         db.execute("UPDATE proposals SET status=?,updated_at=? WHERE id=?",(status,now(),proposal_id))
-        _audit(db,"human-reviewer", "proposal_"+status,proposal_id)
+        _audit(db,"human-reviewer", "proposal_"+status,proposal_id, principal=reviewer_id)
         return {"id":proposal_id,"status":status}
 
 
@@ -451,6 +635,8 @@ def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dic
         prop = db.execute("SELECT * FROM proposals WHERE id=?",(proposal_id,)).fetchone()
         if not prop:
             return {"error":"proposal not found"}
+        if reviewer_session.enabled() and prop["incident_id"] != reviewer_session.assert_active()["incident_id"]:
+            return {"error": "proposal outside reviewer session"}
         if prop["status"] == "executed":
             return {"id":proposal_id,"status":"already_executed"}
         if prop["status"] != "approved":
@@ -478,12 +664,12 @@ def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dic
         service = db.execute("SELECT release FROM service WHERE id=?", (incident["service_id"],)).fetchone()
         if not target or not service or service["release"] == prop["target_release"]:
             return {"error":"rollback target is no longer eligible"}
-        assessment = assess_rollback(db, prop["incident_id"], prop["target_release"], BASELINE)
+        assessment = assess_rollback(db, prop["incident_id"], prop["target_release"], baseline())
         if assessment["status"] != "supported":
             return {"error": assessment["reason"], "decision": assessment["status"]}
         # State transition + approval consumption are atomic in this SQLite transaction.
         db.execute("UPDATE service SET release=?,status='healthy',error_rate=?,p95_ms=? WHERE id=?",
-                   (prop["target_release"],BASELINE["error_rate_pct"],BASELINE["p95_latency_ms"],incident["service_id"]))
+                   (prop["target_release"],baseline()["error_rate_pct"],baseline()["p95_latency_ms"],incident["service_id"]))
         db.execute("UPDATE incidents SET status='resolved' WHERE id=?",(prop["incident_id"],))
         db.execute("UPDATE proposals SET status='executed',updated_at=? WHERE id=?",(now(),proposal_id))
         _audit(db,actor,"rollback_executed",f"{proposal_id} -> {prop['target_release']}")
@@ -493,6 +679,8 @@ def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dic
 
 def reset_sandbox():
     """Authenticated demo-only reset. Don't expose on a public unauthenticated instance."""
+    if reviewer_session.enabled():
+        return {"error": "reviewer sessions cannot be reset"}
     initialize()
     with conn(write=True) as db:
         latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
