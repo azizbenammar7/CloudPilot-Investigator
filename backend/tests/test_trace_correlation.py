@@ -145,3 +145,75 @@ def test_reviewer_database_requires_exact_session(fresh_session):
         trace_correlation.build_projection([], fresh_session, session_id="other-session")
     view = trace_correlation.build_projection([], fresh_session, session_id="review-test-session")
     assert view["reviewer_scoped"] is True
+
+
+def test_selected_run_keeps_unlinked_evidence_without_attributing_other_runs(capture):
+    exporter, path = capture
+    store.initialize()
+    first = store.reserve_agent_run(None, "investigate")
+    with telemetry.span("cominty.chat.invoke", run_id=first,
+                        database_ref=telemetry.ref(path.resolve())):
+        pass
+    store.record_agent_run(None, "investigate", "success", run_id=first)
+    second = store.reserve_agent_run(None, "investigate")
+    with telemetry.span("cominty.chat.invoke", run_id=second,
+                        database_ref=telemetry.ref(path.resolve())):
+        pass
+    with telemetry.span("policy.assess"):
+        pass
+    spans = exporter.snapshot()
+    view = trace_correlation.build_projection(spans, path, selected_run_id=first)
+    assert [run["id"] for run in view["runs"]] == [first]
+    assert any(s["name"] == "policy.assess" and not any(
+        a.get("run_id") is not None for a in s["associations"]) for s in view["spans"])
+    assert all(not any(a.get("run_id") == second for a in s["associations"])
+               for s in view["spans"])
+    assert all(a["run_id"] in {first, None} for a in view["audit_events"])
+    with pytest.raises(ValueError, match="Selected run ID does not exist"):
+        trace_correlation.build_projection(spans, path, selected_run_id=second + 1000)
+
+
+def test_saved_spans_without_process_database_key_remain_unverified(capture):
+    exporter, path = capture
+    store.initialize()
+    run_id = store.reserve_agent_run(None, "investigate")
+    with telemetry.span("cominty.chat.invoke", run_id=run_id):
+        pass
+    spans = exporter.snapshot()
+    telemetry.disable_for_tests()
+    view = trace_correlation.build_projection(spans, path, selected_run_id=run_id)
+    invoke = next(s for s in view["spans"] if s["name"] == "cominty.chat.invoke")
+    assert not any(a["kind"] == "verified_application_identity" for a in invoke["associations"])
+
+
+def test_missing_parent_and_incomplete_trace_stay_unknown(capture):
+    exporter, path = capture
+    store.initialize()
+    run_id = store.reserve_agent_run(None, "investigate")
+    with telemetry.span("cominty.chat.invoke", run_id=run_id,
+                        database_ref=telemetry.ref(path.resolve())):
+        with telemetry.span("cominty.chat.stream"):
+            pass
+    spans = exporter.snapshot()
+    parent = next(s for s in spans if s["name"] == "cominty.chat.invoke")
+    child = next(s for s in spans if s["name"] == "cominty.chat.stream")
+    child["start_offset_ms"] = None
+    view = trace_correlation.build_projection([child], path, selected_run_id=run_id)
+    stream = view["spans"][0]
+    assert stream["duration_ms"] is not None
+    assert stream["start_offset_ms"] is None
+    assert not any(a["kind"] == "verified_local_parent_child" for a in stream["associations"])
+    assert parent["span_id"] == stream["parent_span_id"]
+
+
+def test_duplicate_parent_identity_does_not_create_a_verified_edge(capture):
+    exporter, path = capture
+    store.initialize()
+    with telemetry.span("cominty.chat.invoke"):
+        with telemetry.span("cominty.chat.stream"):
+            pass
+    spans = exporter.snapshot()
+    parent = next(s for s in spans if s["name"] == "cominty.chat.invoke")
+    view = trace_correlation.build_projection([*spans, dict(parent)], path)
+    child = next(s for s in view["spans"] if s["name"] == "cominty.chat.stream")
+    assert not any(a["kind"] == "verified_local_parent_child" for a in child["associations"])

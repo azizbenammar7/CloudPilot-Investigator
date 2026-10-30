@@ -32,9 +32,12 @@ const confidenceLabel: Record<string, string> = {
   uncorrelated: 'Uncorrelated',
 };
 
-function SpanCard({span, range}: {span: Span; range: [number, number] | null}) {
+function SpanCard({span, range, selectedRun}: {span: Span; range: [number, number] | null; selectedRun: number | 'all'}) {
   const attrs = span.attributes;
-  const confidence = span.associations.find(a => a.kind === 'best_effort_run_window') ??
+  const runLink = span.associations.find(a => typeof a.run_id === 'number' &&
+    (selectedRun === 'all' || a.run_id === selectedRun));
+  const confidence = (selectedRun !== 'all' && !runLink ? {kind: 'uncorrelated'} : null) ??
+    span.associations.find(a => a.kind === 'best_effort_run_window') ??
     span.associations.find(a => a.kind === 'verified_application_identity') ??
     span.associations.find(a => a.kind === 'verified_local_parent_child') ??
     span.associations.find(a => a.kind === 'uncorrelated');
@@ -55,15 +58,15 @@ function SpanCard({span, range}: {span: Span; range: [number, number] | null}) {
       <div className={`bar ${span.status === 'ERROR' ? 'bar-error' : ''}`} style={{left: `${left}%`, width: `${width}%`}} /></div> :
       <div className="duration-only">Duration only · temporal position unavailable</div>}
     <div className="span-meta"><span>Trace {shortId(span.trace_id)}</span>
-      {typeof attrs.run_id === 'number' ? <span>Run #{attrs.run_id}</span> : null}
+      {runLink ? <span>Run #{runLink.run_id}</span> : null}
       {typeof attrs.missing_count === 'number' ? <span>{attrs.missing_count} missing evidence item{attrs.missing_count === 1 ? '' : 's'}</span> : null}
       {typeof attrs.evidence_count === 'number' ? <span>{attrs.evidence_count} evidence reference{attrs.evidence_count === 1 ? '' : 's'}</span> : null}
-      {confidence ? <span className="confidence">{confidenceLabel[confidence.kind] ?? 'Uncorrelated'}</span> : null}
+      {confidence ? <span className="confidence">{selectedRun !== 'all' && !runLink ? 'Uncorrelated to selected run' : confidenceLabel[confidence.kind] ?? 'Uncorrelated'}</span> : null}
     </div>
   </article>;
 }
 
-function Lane({title, subtitle, spans, icon}: {title: string; subtitle: string; spans: Span[]; icon: React.ReactNode}) {
+function Lane({title, subtitle, spans, icon, selectedRun}: {title: string; subtitle: string; spans: Span[]; icon: React.ReactNode; selectedRun: number | 'all'}) {
   const domains = new Set(spans.map(s => s.clock_domain).filter(Boolean));
   const timed = spans.filter(s => s.start_offset_ms !== null && s.end_offset_ms !== null);
   const range: [number, number] | null = domains.size === 1 && timed.length === spans.length && spans.length > 0
@@ -73,7 +76,7 @@ function Lane({title, subtitle, spans, icon}: {title: string; subtitle: string; 
     <div><h3>{title}</h3><p>{subtitle}</p></div><span className="lane-count">{spans.length} spans</span></div>
     {range ? <div className="scale"><span>Local relative start · {ms(range[0])}</span><span>{ms(range[1])}</span></div> :
       <div className="scale"><span>Duration-only view · clock alignment unavailable</span></div>}
-    <div className="span-list">{ordered.length ? ordered.map(s => <SpanCard key={`${s.trace_id}-${s.span_id}`} span={s} range={range}/>) :
+    <div className="span-list">{ordered.length ? ordered.map(s => <SpanCard key={`${s.trace_id}-${s.span_id}`} span={s} range={range} selectedRun={selectedRun}/>) :
       <div className="empty">No observed spans in this lane.</div>}</div>
   </section>;
 }
@@ -83,8 +86,8 @@ function App() {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'all' | 'sdk' | 'mcp' | 'review' | 'local'>('all');
   const selected = useMemo(() => data.spans.filter(s => {
-    const matchesRun = runFilter === 'all' || s.associations.some(a => a.run_id === runFilter) ||
-      s.attributes.run_id === runFilter;
+    const linkedRuns = s.associations.filter(a => typeof a.run_id === 'number');
+    const matchesRun = runFilter === 'all' || linkedRuns.some(a => a.run_id === runFilter) || linkedRuns.length === 0;
     const matchesText = !query || `${s.name} ${s.attributes.tool_name ?? ''} ${s.attributes.decision ?? ''}`.toLowerCase().includes(query.toLowerCase());
     return matchesRun && matchesText;
   }), [runFilter, query]);
@@ -94,11 +97,12 @@ function App() {
     {id: 'review', title: 'Human & audit', subtitle: 'Approval, simulated remediation and local persistence', icon: <ShieldCheck size={19}/>},
     {id: 'local', title: 'Local persistence', subtitle: 'SQLite append and state recording spans', icon: <Database size={19}/>},
   ];
-  const policy = selected.filter(s => s.name === 'policy.assess');
+  const policy = selected.filter(s => s.name === 'policy.assess' &&
+    (runFilter === 'all' || s.associations.some(a => a.run_id === runFilter)));
   const latest = runFilter === 'all' ? data.runs.at(-1) : data.runs.find(r => r.id === runFilter);
-  const visibleAudit = data.audit_events.filter(a => runFilter === 'all' || a.run_id === runFilter);
+  const visibleAudit = data.audit_events.filter(a => runFilter === 'all' || a.run_id === runFilter || a.run_id === null);
   const tokenSpan = [...data.spans].reverse().find(s => s.name === 'cominty.chat.stream' &&
-    (runFilter === 'all' || s.attributes.run_id === runFilter) &&
+    (runFilter === 'all' || s.associations.some(a => a.kind === 'verified_application_identity' && a.run_id === runFilter)) &&
     (typeof s.attributes.input_tokens === 'number' || typeof s.attributes.cost_total === 'string'));
   const cost = tokenSpan?.attributes.cost_total ?? latest?.cost.cost_total;
   return <div className="app-shell">
@@ -111,9 +115,9 @@ function App() {
       <div className="page-heading"><div><h1>Agent trace explorer</h1><p>Inspect what the local system observed. Every link carries its evidence boundary.</p></div>
         <span className="capture-badge"><span/> SANITIZED LOCAL CAPTURE</span></div>
       <div className="summary-grid">
-        <div className="metric panel"><div className="metric-label"><Activity size={15}/> OBSERVED SPANS</div><strong>{data.summary.span_count}</strong><p>Bounded local memory snapshot</p></div>
-        <div className="metric panel"><div className="metric-label"><Database size={15}/> AUDIT EVENTS</div><strong>{data.summary.audit_count}</strong><p>Selected private SQLite source</p></div>
-        <div className="metric panel"><div className="metric-label"><CircleAlert size={15}/> ERRORS & INTERRUPTIONS</div><strong>{data.summary.error_spans + data.summary.interrupted_runs}</strong><p>{data.summary.error_spans} error spans · {data.summary.interrupted_runs} interrupted runs</p></div>
+        <div className="metric panel"><div className="metric-label"><Activity size={15}/> OBSERVED SPANS</div><strong>{selected.length}</strong><p>Including explicitly uncorrelated evidence</p></div>
+        <div className="metric panel"><div className="metric-label"><Database size={15}/> AUDIT EVENTS</div><strong>{visibleAudit.length}</strong><p>Selected private SQLite source</p></div>
+        <div className="metric panel"><div className="metric-label"><CircleAlert size={15}/> ERRORS & INTERRUPTIONS</div><strong>{selected.filter(s => s.status === 'ERROR').length + (runFilter === 'all' ? data.summary.interrupted_runs : latest?.status === 'interrupted' ? 1 : 0)}</strong><p>Observed errors and interrupted runs</p></div>
         <div className="metric panel"><div className="metric-label"><Clock3 size={15}/> POLICY EVIDENCE</div><strong>{policy.length ? policy.at(-1)?.attributes.missing_count ?? '—' : '—'}</strong><p>Missing items in latest observed decision</p></div>
       </div>
       <div className="content-grid"><div className="primary-column">
@@ -121,7 +125,7 @@ function App() {
           <h2>{latest ? `${pretty(latest.kind)} · Run #${latest.id}` : 'No local run selected'}</h2>
           <p>Agent status <b className={latest?.status === 'interrupted' || latest?.status === 'failed' ? 'text-bad' : 'text-good'}>{latest?.status ?? 'unknown'}</b>
             <span className="dot-separator">·</span> Run-end sandbox outcome <b>{latest?.outcome ? pretty(latest.outcome) : 'unknown'}</b></p></div>
-          <div className="decision-pill"><CircleCheck size={16}/>{policy.at(-1)?.attributes.decision ? pretty(String(policy.at(-1)?.attributes.decision)) : 'No policy span'}</div></section>
+          <div className="decision-pill"><CircleCheck size={16}/>{policy.at(-1)?.attributes.decision ? pretty(String(policy.at(-1)?.attributes.decision)) : 'No linked policy span'}</div></section>
         <section className="trace-section"><div className="section-header"><div><span className="section-kicker">EXECUTION TRACE</span><h2>Local activity</h2></div>
           <div className="filter-controls"><label className="search"><Search size={15}/><input aria-label="Filter safe span names" placeholder="Filter safe names..." value={query} onChange={e => setQuery(e.target.value)}/></label>
             <select aria-label="Filter run" value={runFilter} onChange={e => setRunFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
@@ -130,7 +134,7 @@ function App() {
             <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
               {value === 'all' ? 'All lanes' : value === 'sdk' ? 'API & SDK' : value === 'mcp' ? 'MCP tools' : value === 'review' ? 'Review & audit' : 'Persistence'}</button>)}</div>
           <div className="lane-stack">{lanes.filter(l => tab === 'all' || l.id === tab).map(l =>
-            <Lane key={l.id} title={l.title} subtitle={l.subtitle} icon={l.icon} spans={selected.filter(s => s.lane === l.id)}/>)}</div>
+            <Lane key={l.id} title={l.title} subtitle={l.subtitle} icon={l.icon} spans={selected.filter(s => s.lane === l.id)} selectedRun={runFilter}/>)}</div>
         </section>
       </div><aside className="side-column">
         <section className="panel side-panel"><span className="section-kicker">EVIDENCE BOUNDARY</span><h3>Hosted visibility gap</h3>
@@ -145,7 +149,7 @@ function App() {
           <small>Currency is unspecified by the SDK. Missing values remain unknown.</small></section>
         <section className="panel side-panel"><span className="section-kicker">HUMAN & REMEDIATION</span><h3>Decision trail</h3>
           {data.proposals.length ? data.proposals.map(p => <div className="proposal" key={p.label}><span>{p.label}<small>{p.origin}</small></span><b>{pretty(p.status)}</b></div>) : <p>No proposal record observed.</p>}
-          <p className="subtle">State comes from the selected synthetic database. No run link is claimed without evidence.</p></section>
+          <p className="subtle">Proposal records are local evidence; no link to the selected run is claimed without evidence.</p></section>
         <section className="panel side-panel"><span className="section-kicker">CORRELATION KEY</span><h3>How links are classified</h3>
           <div className="legend-row"><span className="legend-dot verified"/><div><b>Verified local parent</b><p>Same trace ID and recorded parent span ID.</p></div></div>
           <div className="legend-row"><span className="legend-dot identity"/><div><b>Verified local identity</b><p>Matching run or audit row ID in the selected database.</p></div></div>

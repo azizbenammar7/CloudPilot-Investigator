@@ -45,6 +45,8 @@ Association labels mean:
 
 Matching a tool name, time, or undocumented SDK event ID never upgrades confidence. A saved span snapshot opened in a new process loses the process-local HMAC database reference, so exact SQLite identity joins may be unavailable. An unlinked span remains visible.
 
+Selecting a run retains evidence with a verified or best-effort link to that run and shows evidence without a run link as **uncorrelated to selected run**. Evidence linked to another run is hidden, and an unknown run ID is rejected. A local parent edge alone does not establish which investigation owns a span.
+
 ## Local launch
 
 Install the existing backend and frontend dependencies. The demo command makes a disposable SQLite database, mocks the SDK and MCP calls, captures spans in that same process, and never contacts Cominty:

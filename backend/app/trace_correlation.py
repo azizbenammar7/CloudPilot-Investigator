@@ -157,6 +157,8 @@ def build_projection(spans: list[dict], database_path: str | Path, *, session_id
                      "status": _enum(row["status"], _RUN_STATUS),
                      "outcome": _enum(row["outcome"], _RUN_OUTCOME), "cost": _cost(row["cost"])})
     run_ids = {run["id"] for run in runs}
+    if selected_run_id is not None and selected_run_id not in run_ids:
+        raise ValueError("Selected run ID does not exist in the selected database scope")
     proposals = []
     proposal_labels = {}
     for row in reversed(proposal_rows):
@@ -191,7 +193,11 @@ def build_projection(spans: list[dict], database_path: str | Path, *, session_id
         audits.append(item)
     audit_by_id = {row["id"]: row for row in audits}
     safe_spans = [safe for raw in spans[-4096:] if (safe := _span_projection(raw)) is not None]
-    span_by_key = {(s["trace_id"], s["span_id"]): s for s in safe_spans}
+    span_by_key = {}
+    for span in safe_spans:
+        key = (span["trace_id"], span["span_id"])
+        # A repeated local identity is ambiguous, so neither copy can serve as a parent.
+        span_by_key[key] = None if key in span_by_key else span
     database_ref = telemetry.ref(path.resolve())
     for item in safe_spans:
         parent = span_by_key.get((item["trace_id"], item["parent_span_id"]))
@@ -199,11 +205,12 @@ def build_projection(spans: list[dict], database_path: str | Path, *, session_id
             item["associations"].append({"kind": "verified_local_parent_child", "target_span_id": parent["span_id"]})
         attrs = item["attributes"]
         run_id = attrs.get("run_id")
-        if (run_id in run_ids and attrs.get("database_ref") == database_ref and
+        if (database_ref is not None and run_id in run_ids and attrs.get("database_ref") == database_ref and
                 item["lane"] == "sdk"):
             item["associations"].append({"kind": "verified_application_identity", "run_id": run_id})
         audit_id = attrs.get("audit_event_id")
-        if (item["name"] == "sqlite.audit.append" and attrs.get("database_ref") == database_ref and
+        if (database_ref is not None and item["name"] == "sqlite.audit.append" and
+                attrs.get("database_ref") == database_ref and
                 audit_id in audit_by_id):
             item["associations"].append({"kind": "verified_application_identity", "audit_event_id": audit_id})
             audit = audit_by_id[audit_id]
