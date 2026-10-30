@@ -68,7 +68,19 @@ def test_untrusted_span_names_are_replaced_at_creation_and_export(captured):
     assert sentinel not in json.dumps(spans)
     assert spans[0]["attributes"]["run_id"] == 3
     assert all(set(item) == {"name", "trace_id", "span_id", "parent_span_id",
-                             "duration_ms", "status", "attributes"} for item in spans)
+                             "duration_ms", "start_offset_ms", "end_offset_ms", "clock_domain",
+                             "status", "attributes"} for item in spans)
+    assert all(item["start_offset_ms"] <= item["end_offset_ms"] for item in spans)
+    assert len({item["clock_domain"] for item in spans}) == 1
+
+
+def test_duration_survives_unavailable_relative_origin(captured):
+    captured._origin_ns = 10**30
+    with telemetry.span("policy.assess"):
+        pass
+    item = captured.snapshot()[-1]
+    assert item["duration_ms"] is not None
+    assert item["start_offset_ms"] is None and item["end_offset_ms"] is None
 
 
 def test_eval_decisions_and_sqlite_state_unchanged_with_tracing(captured):

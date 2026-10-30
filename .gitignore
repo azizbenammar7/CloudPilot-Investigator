@@ -13,6 +13,7 @@ node_modules/
 frontend/dist/
 frontend/dist-demo/
 frontend/dist-reviewer/
+frontend/dist-explorer/
 frontend/test-results/
 frontend/playwright-report/
 *.pyc

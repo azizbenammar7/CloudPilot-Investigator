@@ -87,6 +87,8 @@ Scenario B (`INC-2043`) was evaluated in one separate real Cominty `chat.start` 
 
 The [engineering guide](docs/AGENT_EVALUATION_LAB.md) explains the 13 synthetic fixtures, including three INC-1042 counterfactuals, reviewed policy expectations, database validity checks, and separate policy, MCP, authorization, and real-agent scorecards. The runner includes the existing 26-case safety suite without changing that historical suite or the public reviewer evidence. It calls in-process MCP tools against a fresh disposable SQLite database per fixture. Its observed decisions are deterministic policy outputs, **not autonomous agent decisions**. It makes no Cominty request and requires no credentials.
 
+The [local Agent Trace Explorer](docs/PHASE_6B2_LOCAL_TRACE_EXPLORER.md) shows measured SDK and MCP activity in separate lanes with explicit correlation confidence. Its offline demo uses only mocked calls and a disposable database; it is not part of the public reviewer build.
+
 ```bash
 python scripts/evaluate_agent.py --output-dir /tmp/cloudpilot-agent-eval
 ```

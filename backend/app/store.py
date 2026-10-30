@@ -235,6 +235,7 @@ def create_reviewer_fixture(incident_id: str, session_id: str, expires_at: str):
 def _audit(db, actor: str, action: str, detail: str, principal: str | None = None, run_id: int | None = None):
     association = action == "tool_call" and run_id is not None
     with telemetry.span("sqlite.audit.append", audit_action=action, run_id=run_id,
+                        database_ref=telemetry.database_ref(db_path),
                         correlation_method="run_window" if association else None,
                         confidence="best_effort" if association else None) as current:
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewer_sessions'").fetchone():
@@ -428,7 +429,8 @@ def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str
             if updated.rowcount != 1:
                 raise ValueError("Reserved run not found")
         _audit(db, "backend", f"agent_run_{status}",
-               f"{kind} thread={thread_id or '-'} message={message_id or '-'} outcome={outcome or '-'}")
+               f"{kind} thread={thread_id or '-'} message={message_id or '-'} outcome={outcome or '-'}",
+               run_id=run_id)
         return {"id": run_id}
 
 
