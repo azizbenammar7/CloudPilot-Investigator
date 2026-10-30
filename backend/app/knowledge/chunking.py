@@ -85,13 +85,18 @@ def _grouped(blocks: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
     return groups
 
 
-def chunk_runbook(book: Runbook) -> tuple[Chunk, ...]:
-    chunks = []
+def document_signals(book: Runbook) -> tuple[str, ...]:
+    """Scan the whole body, because text in a section that yields no chunk must still flag its document."""
     # Titles, tags and reference titles reach results too, so they are as untrusted as the body.
     metadata = "\n".join((book.title, *book.tags, *(item["title"] for item in book.source_references)))
+    return tuple(sorted({*scan_untrusted(metadata), *scan_untrusted(book.body)}))
+
+
+def chunk_runbook(book: Runbook) -> tuple[Chunk, ...]:
+    chunks = []
+    signals = document_signals(book)
     for section in book.sections:
         slug = _slug(section.name)
-        signals = tuple(sorted({*scan_untrusted(metadata), *scan_untrusted("\n".join(section.lines))}))
         for ordinal, (start, end, text) in enumerate(_grouped(_blocks(section)), start=1):
             chunks.append(Chunk(
                 citation=f"{book.doc_id}@{book.version}#{slug}:{ordinal:02d}", doc_id=book.doc_id, version=book.version,

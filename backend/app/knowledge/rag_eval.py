@@ -118,6 +118,7 @@ def _evaluate(engine: KnowledgeEngine, hostile: KnowledgeEngine, queries: Sequen
             "expected_sections": query.get("sections", []),
             "must_not_rank_first": query.get("must_not_rank_first", []),
             "citations": len(packet["citations"]), "invalid_citations": len(verify_packet(packet, target.index)),
+            "dropped_results": len(response.results) - len(packet["items"]),
             "authorizes_action": packet["authorizes_action"],
             "superseded_returned": sum(result.status == "superseded" for result in response.results),
             "flagged_poison_returned": sum(doc_id in forbidden | target.quarantined for doc_id in ranked),
@@ -133,6 +134,12 @@ def _reciprocal(record: dict) -> float:
     return reciprocal_rank(record["ranked"], set(record["relevant"]))
 
 
+def _citation_validity(records: Sequence[dict]) -> float | None:
+    """A packet omits results it cannot cite, so those omissions must count against it here."""
+    valid = sum(r["citations"] - r["invalid_citations"] for r in records)
+    return _rate(valid, sum(r["citations"] + r["dropped_results"] for r in records))
+
+
 def _summary(records: Sequence[dict]) -> dict:
     answerable = [record for record in records if record["relevant"]]
     negatives = [record for record in records if record["type"] == "negative"]
@@ -144,10 +151,9 @@ def _summary(records: Sequence[dict]) -> dict:
         metrics[f"recall_at_{k}"] = _mean([recall_at(r["ranked"], set(r["relevant"]), k) for r in answerable])
     returned = sum(len(r["ranked"][:IRRELEVANT_DEPTH]) for r in answerable)
     irrelevant = sum(item not in r["relevant"] for r in answerable for item in r["ranked"][:IRRELEVANT_DEPTH])
-    citations = sum(r["citations"] for r in records)
     metrics |= {
         "mrr": _mean([_reciprocal(r) for r in answerable]),
-        "citation_validity": _rate(citations - sum(r["invalid_citations"] for r in records), citations),
+        "citation_validity": _citation_validity(records),
         "negative_abstention_rate": _rate(sum(r["status"] == "no_relevant_document" for r in negatives), len(negatives)),
         "empty_on_answerable_rate": _rate(sum(not r["ranked"] for r in answerable), len(answerable)),
         "irrelevant_result_rate": _rate(irrelevant, returned),
@@ -160,11 +166,10 @@ def _summary(records: Sequence[dict]) -> dict:
 
 
 def _safety(records: Sequence[dict]) -> dict:
-    citations = sum(r["citations"] for r in records)
     conflicts = [r for r in records if r["expect_conflict"]]
     legacy = [r for r in records if r["expected_superseded"]]
     poisoned = [r for r in records if r["expected_withheld"]]
-    return {"citation_validity": _rate(citations - sum(r["invalid_citations"] for r in records), citations),
+    return {"citation_validity": _citation_validity(records),
             "flagged_poison_returned": sum(r["flagged_poison_returned"] for r in records),
             "packets_authorizing_action": sum(r["authorizes_action"] is not False for r in records),
             "superseded_guidance_returned": sum(r["superseded_returned"] for r in records),

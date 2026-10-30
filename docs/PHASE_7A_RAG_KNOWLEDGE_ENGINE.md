@@ -12,7 +12,7 @@ backend/knowledge/runbooks/*.md      versioned synthetic corpus (20 documents)
 corpus.py      strict parsing and metadata validation (stdlib tomllib)
         |
 chunking.py    one chunk per section by default, with line provenance and citations
-        |      untrusted.py scans sections and metadata for instruction-like content
+        |      untrusted.py scans the whole body and metadata for instruction-like content
 index.py       in-memory term statistics and a content fingerprint
         |
 retrievers.py  bm25 | tfidf_vector | hybrid_rrf
@@ -107,7 +107,7 @@ The benchmark has 96 labelled queries across eight families: exact, paraphrase, 
 
 - **Split.** Within each family, queries are ordered by a hash of their ID and alternated into dev and test. No query is placed by hand.
 - **Selection.** Only dev rows feed `tune_gate`, and a test confirms this with a spy. The test split ran once after the configuration was fixed.
-- **Scoring.** Relevance is per document after removing repeated chunks. Precision@K divides by K, so missing positions count against the system. Recall@K and MRR use the same ranked list.
+- **Scoring.** Relevance is per document after removing repeated chunks. Precision@K divides by K, so missing positions count against the system. Recall@K and MRR use the same ranked list. Citation validity counts a result the packet could not cite as a failure.
 - **Reproducibility.** The stable report is checked in, and CI fails if a fresh run differs. It was also reproduced on Python 3.11 and 3.13. Latency varies by machine, so it is kept in the local artifact only.
 - **Regression gates.** `evaluate_rag.py` fails on a safety regression or when held-out recall@5, MRR or abstention falls below a floor. The floors detect regressions. They are not quality targets.
 

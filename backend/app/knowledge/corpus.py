@@ -92,6 +92,11 @@ def _references(meta: dict) -> tuple[dict, ...]:
     return tuple(references)
 
 
+def _allowed(value: object, options: frozenset[str]) -> bool:
+    # A TOML list or table is unhashable, so the type check must come before the membership check.
+    return isinstance(value, str) and value in options
+
+
 def _validate_metadata(meta: dict, source_name: str) -> None:
     if unknown := set(meta) - _REQUIRED - _OPTIONAL:
         raise CorpusError("unknown_field", ", ".join(sorted(unknown)))
@@ -103,11 +108,11 @@ def _validate_metadata(meta: dict, source_name: str) -> None:
         raise CorpusError("filename_mismatch", source_name)
     if not isinstance(meta["version"], str) or not _VERSION.fullmatch(meta["version"]):
         raise CorpusError("invalid_version")
-    if meta["category"] not in CATEGORIES:
+    if not _allowed(meta["category"], CATEGORIES):
         raise CorpusError("invalid_category")
-    if meta["doc_type"] not in DOC_TYPES:
+    if not _allowed(meta["doc_type"], DOC_TYPES):
         raise CorpusError("invalid_doc_type")
-    if meta["status"] not in STATUSES:
+    if not _allowed(meta["status"], STATUSES):
         raise CorpusError("invalid_status")
     if meta["synthetic"] is not True:
         raise CorpusError("not_synthetic")

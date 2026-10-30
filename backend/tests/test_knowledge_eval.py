@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.knowledge import engine as engine_module
-from app.knowledge import rag_eval
+from app.knowledge import grounding, rag_eval
 from app.knowledge.corpus import load_corpus
 from app.knowledge.engine import KnowledgeEngine
 
@@ -111,6 +111,36 @@ def test_held_out_safety_properties_hold_for_every_strategy(report):
         assert safety["flagged_poison_returned"] == 0, name
         assert safety["packets_authorizing_action"] == 0, name
         assert safety["superseded_guidance_returned"] == 0, name
+
+
+def test_results_dropped_from_the_packet_count_against_citation_validity(monkeypatch):
+    books = load_corpus()
+    queries = [q for q in rag_eval.load_benchmark() if q["id"] in ("exact-08", "exact-09")]
+    engine = KnowledgeEngine(books)
+    baseline = rag_eval._evaluate(engine, engine, queries, "bm25")
+    assert rag_eval._summary(baseline)["citation_validity"] == 1.0
+    def refuse(*_):
+        raise grounding.CitationError("malformed")
+    monkeypatch.setattr(grounding, "resolve_citation", refuse)
+    records = rag_eval._evaluate(engine, engine, queries, "bm25")
+    assert sum(record["dropped_results"] for record in records) > 0
+    assert rag_eval._summary(records)["citation_validity"] == 0.0
+    assert rag_eval._safety(records)["citation_validity"] == 0.0
+
+
+def test_partly_dropped_results_lower_citation_validity(monkeypatch):
+    engine = KnowledgeEngine(load_corpus())
+    queries = [q for q in rag_eval.load_benchmark() if q["id"] == "exact-08"]
+    results = engine.retrieve(queries[0]["query"], k=rag_eval.RETRIEVAL_DEPTH).results
+    assert len(results) >= 2
+    kept, real = results[0].citation, grounding.resolve_citation
+    def keep_first(index, citation):
+        if citation != kept:
+            raise grounding.CitationError("malformed")
+        return real(index, citation)
+    monkeypatch.setattr(grounding, "resolve_citation", keep_first)
+    records = rag_eval._evaluate(engine, engine, queries, "bm25")
+    assert rag_eval._summary(records)["citation_validity"] == round(1 / len(results), 4)
 
 
 def test_gate_threshold_is_the_dev_only_selection(report):
