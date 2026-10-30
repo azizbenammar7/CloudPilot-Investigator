@@ -1,0 +1,1074 @@
+{
+  "schema_version": 1,
+  "mode": "local_offline",
+  "reviewer_scoped": false,
+  "runs": [
+    {
+      "id": 1,
+      "kind": "investigate",
+      "status": "success",
+      "outcome": "proposal_pending",
+      "cost": {
+        "input_tokens": 1200,
+        "cached_tokens": 0,
+        "output_tokens": 300,
+        "cost_total": "0.0123"
+      }
+    }
+  ],
+  "spans": [
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "4e7e3344f8c9179873af12c71669395e",
+      "span_id": "14b60fe38751ad60",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 17.43,
+      "end_offset_ms": 17.576,
+      "duration_ms": 0.146,
+      "status": "OK",
+      "attributes": {
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 1
+      },
+      "associations": []
+    },
+    {
+      "name": "reviewer.run.reserve",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "8ca4f7195b91e138",
+      "parent_span_id": "de46b870af1b3c1a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 22.926,
+      "end_offset_ms": 24.114,
+      "duration_ms": 1.188,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "outcome": "granted"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "de46b870af1b3c1a"
+        }
+      ]
+    },
+    {
+      "name": "cominty.chat.invoke",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "1ad5ad941c926315",
+      "parent_span_id": "de46b870af1b3c1a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 24.325,
+      "end_offset_ms": 24.352,
+      "duration_ms": 0.027,
+      "status": "OK",
+      "attributes": {
+        "kind": "investigate",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "incident_ref": "9e68cfdc2ea396c285571bed",
+        "thread_ref": "9ecd29cf438eb21fd961116c"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "de46b870af1b3c1a"
+        },
+        {
+          "kind": "verified_application_identity",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "b468824077a13e9b",
+      "parent_span_id": "1645aefb7e22dd68",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 25.349,
+      "end_offset_ms": 25.425,
+      "duration_ms": 0.076,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "agent_run_running",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 2
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "1645aefb7e22dd68"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 2
+        }
+      ]
+    },
+    {
+      "name": "sqlite.agent_run.record",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "1645aefb7e22dd68",
+      "parent_span_id": "de46b870af1b3c1a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 24.408,
+      "end_offset_ms": 25.802,
+      "duration_ms": 1.394,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "de46b870af1b3c1a"
+        }
+      ]
+    },
+    {
+      "name": "cominty.progress.step",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "df0f79e3163c0160",
+      "parent_span_id": "3a5cbefa9b7e512b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 25.991,
+      "end_offset_ms": 26.039,
+      "duration_ms": 0.048,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "get_incident"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3a5cbefa9b7e512b"
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "b6e7e1f137767ad3854bc440789d6f12",
+      "span_id": "3c55c4137fef0fd1",
+      "parent_span_id": "07ca073a7fc0074a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 27.343,
+      "end_offset_ms": 27.568,
+      "duration_ms": 0.225,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "correlation_method": "run_window",
+        "confidence": "best_effort",
+        "audit_event_id": 3
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "07ca073a7fc0074a"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 3
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "lane": "mcp",
+      "trace_id": "b6e7e1f137767ad3854bc440789d6f12",
+      "span_id": "07ca073a7fc0074a",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 26.094,
+      "end_offset_ms": 28.813,
+      "duration_ms": 2.719,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "get_incident",
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3c55c4137fef0fd1"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 3
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "cominty.progress.step",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "75cb29cab0d935a9",
+      "parent_span_id": "3a5cbefa9b7e512b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 28.882,
+      "end_offset_ms": 28.909,
+      "duration_ms": 0.027,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "get_incident"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3a5cbefa9b7e512b"
+        }
+      ]
+    },
+    {
+      "name": "cominty.progress.step",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "918cb1f4e333f4ff",
+      "parent_span_id": "3a5cbefa9b7e512b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 28.956,
+      "end_offset_ms": 28.975,
+      "duration_ms": 0.019,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "assess_remediation"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3a5cbefa9b7e512b"
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "2e576bbc2808f808b5e29cfb4546fde8",
+      "span_id": "6b8b6b9ffcf33a3c",
+      "parent_span_id": "d95102680362e333",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 29.914,
+      "end_offset_ms": 30.125,
+      "duration_ms": 0.211,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "correlation_method": "run_window",
+        "confidence": "best_effort",
+        "audit_event_id": 4
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "d95102680362e333"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 4
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "policy.assess",
+      "lane": "mcp",
+      "trace_id": "2e576bbc2808f808b5e29cfb4546fde8",
+      "span_id": "0175330b594113e5",
+      "parent_span_id": "d95102680362e333",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 31.079,
+      "end_offset_ms": 31.466,
+      "duration_ms": 0.387,
+      "status": "OK",
+      "attributes": {
+        "decision": "supported",
+        "evidence_count": 7,
+        "missing_count": 0
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "d95102680362e333"
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "lane": "mcp",
+      "trace_id": "2e576bbc2808f808b5e29cfb4546fde8",
+      "span_id": "d95102680362e333",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 29.013,
+      "end_offset_ms": 31.598,
+      "duration_ms": 2.585,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "assess_remediation",
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "6b8b6b9ffcf33a3c"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 4
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "cominty.progress.step",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "e1484dacd5f67925",
+      "parent_span_id": "3a5cbefa9b7e512b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 31.656,
+      "end_offset_ms": 31.677,
+      "duration_ms": 0.021,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "assess_remediation"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3a5cbefa9b7e512b"
+        }
+      ]
+    },
+    {
+      "name": "cominty.progress.step",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "6de16accfae09e31",
+      "parent_span_id": "3a5cbefa9b7e512b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 31.72,
+      "end_offset_ms": 31.738,
+      "duration_ms": 0.018,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "propose_rollback"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3a5cbefa9b7e512b"
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "b5064d7288dd9ac47a2f042adba4f21d",
+      "span_id": "09bedd321fd69bc1",
+      "parent_span_id": "53ee80501f784075",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 32.642,
+      "end_offset_ms": 32.837,
+      "duration_ms": 0.195,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "correlation_method": "run_window",
+        "confidence": "best_effort",
+        "audit_event_id": 5
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "53ee80501f784075"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 5
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "policy.assess",
+      "lane": "mcp",
+      "trace_id": "b5064d7288dd9ac47a2f042adba4f21d",
+      "span_id": "fe5b131c07bb3d35",
+      "parent_span_id": "508d06cbf067e71e",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 33.908,
+      "end_offset_ms": 34.008,
+      "duration_ms": 0.1,
+      "status": "OK",
+      "attributes": {
+        "decision": "supported",
+        "evidence_count": 7,
+        "missing_count": 0
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "508d06cbf067e71e"
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "b5064d7288dd9ac47a2f042adba4f21d",
+      "span_id": "df971642bbabc549",
+      "parent_span_id": "508d06cbf067e71e",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 34.341,
+      "end_offset_ms": 34.415,
+      "duration_ms": 0.074,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "proposal_created",
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 6
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "508d06cbf067e71e"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 6
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "sqlite.proposal.create",
+      "lane": "mcp",
+      "trace_id": "b5064d7288dd9ac47a2f042adba4f21d",
+      "span_id": "508d06cbf067e71e",
+      "parent_span_id": "53ee80501f784075",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 33.188,
+      "end_offset_ms": 34.719,
+      "duration_ms": 1.531,
+      "status": "OK",
+      "attributes": {
+        "outcome": "pending",
+        "proposal_ref": "d7876fb82aa3909634061651"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "53ee80501f784075"
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "lane": "mcp",
+      "trace_id": "b5064d7288dd9ac47a2f042adba4f21d",
+      "span_id": "53ee80501f784075",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 31.772,
+      "end_offset_ms": 34.832,
+      "duration_ms": 3.06,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "propose_rollback",
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "09bedd321fd69bc1"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 5
+        },
+        {
+          "kind": "best_effort_run_window",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "cominty.progress.step",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "b68edc517d8fe697",
+      "parent_span_id": "3a5cbefa9b7e512b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 34.893,
+      "end_offset_ms": 34.92,
+      "duration_ms": 0.027,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "propose_rollback"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "3a5cbefa9b7e512b"
+        }
+      ]
+    },
+    {
+      "name": "cominty.chat.stream",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "3a5cbefa9b7e512b",
+      "parent_span_id": "de46b870af1b3c1a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 25.907,
+      "end_offset_ms": 35.035,
+      "duration_ms": 9.128,
+      "status": "OK",
+      "attributes": {
+        "kind": "investigate",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "thread_ref": "9ecd29cf438eb21fd961116c",
+        "message_ref": "eb55e951b3d73c302bf1b635",
+        "input_tokens": 1200,
+        "cached_tokens": 0,
+        "output_tokens": 300,
+        "cost_total": "0.0123",
+        "outcome": "success",
+        "dropped_step_spans": 0
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "de46b870af1b3c1a"
+        },
+        {
+          "kind": "verified_application_identity",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "a0a43ae4e18ca407",
+      "parent_span_id": "5695d08177740f89",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 36.805,
+      "end_offset_ms": 36.878,
+      "duration_ms": 0.073,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "agent_run_success",
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 7
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "5695d08177740f89"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 7
+        }
+      ]
+    },
+    {
+      "name": "sqlite.agent_run.record",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "5695d08177740f89",
+      "parent_span_id": "de46b870af1b3c1a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 35.892,
+      "end_offset_ms": 37.277,
+      "duration_ms": 1.385,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "de46b870af1b3c1a"
+        }
+      ]
+    },
+    {
+      "name": "agent.investigation",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "de46b870af1b3c1a",
+      "parent_span_id": "59d601130934ec7e",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 22.134,
+      "end_offset_ms": 42.531,
+      "duration_ms": 20.397,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "incident_ref": "9e68cfdc2ea396c285571bed"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "59d601130934ec7e"
+        },
+        {
+          "kind": "verified_application_identity",
+          "run_id": 1
+        }
+      ]
+    },
+    {
+      "name": "http.investigation",
+      "lane": "sdk",
+      "trace_id": "f5a6ef0f14f30ce3368f319e6670683c",
+      "span_id": "59d601130934ec7e",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 19.191,
+      "end_offset_ms": 43.04,
+      "duration_ms": 23.849,
+      "status": "OK",
+      "attributes": {
+        "http_method": "POST",
+        "http_route": "/api/investigations",
+        "http_status_code": 200,
+        "http_status_class": "2xx"
+      },
+      "associations": []
+    },
+    {
+      "name": "policy.assess",
+      "lane": "mcp",
+      "trace_id": "2f76f6f05cab42281e1d2d0ea3eebe90",
+      "span_id": "63df19de3eb4ef02",
+      "parent_span_id": "d0dd1cffe439f6ab",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 49.218,
+      "end_offset_ms": 49.368,
+      "duration_ms": 0.15,
+      "status": "OK",
+      "attributes": {
+        "decision": "supported",
+        "evidence_count": 7,
+        "missing_count": 0
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "d0dd1cffe439f6ab"
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "2f76f6f05cab42281e1d2d0ea3eebe90",
+      "span_id": "0ee5c61c74649502",
+      "parent_span_id": "d0dd1cffe439f6ab",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 49.752,
+      "end_offset_ms": 49.841,
+      "duration_ms": 0.089,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "proposal_approved",
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 8
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "d0dd1cffe439f6ab"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 8
+        }
+      ]
+    },
+    {
+      "name": "reviewer.proposal.decide",
+      "lane": "review",
+      "trace_id": "2f76f6f05cab42281e1d2d0ea3eebe90",
+      "span_id": "d0dd1cffe439f6ab",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 48.418,
+      "end_offset_ms": 50.391,
+      "duration_ms": 1.973,
+      "status": "OK",
+      "attributes": {
+        "decision": "approved",
+        "proposal_ref": "d7876fb82aa3909634061651",
+        "outcome": "ok"
+      },
+      "associations": []
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "e6b58ef83751c455afb91f377b5b2379",
+      "span_id": "2c036796ec9da853",
+      "parent_span_id": "66859d99a690760b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 51.805,
+      "end_offset_ms": 52.014,
+      "duration_ms": 0.209,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 9
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "66859d99a690760b"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 9
+        }
+      ]
+    },
+    {
+      "name": "policy.assess",
+      "lane": "mcp",
+      "trace_id": "e6b58ef83751c455afb91f377b5b2379",
+      "span_id": "d5db9ed312283a8c",
+      "parent_span_id": "7f1368fb0eae566a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 53.273,
+      "end_offset_ms": 53.4,
+      "duration_ms": 0.127,
+      "status": "OK",
+      "attributes": {
+        "decision": "supported",
+        "evidence_count": 7,
+        "missing_count": 0
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "7f1368fb0eae566a"
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "e6b58ef83751c455afb91f377b5b2379",
+      "span_id": "c614b939535c16e4",
+      "parent_span_id": "7f1368fb0eae566a",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 54.383,
+      "end_offset_ms": 54.473,
+      "duration_ms": 0.09,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "rollback_executed",
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 10
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "7f1368fb0eae566a"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 10
+        }
+      ]
+    },
+    {
+      "name": "sqlite.rollback.execute",
+      "lane": "mcp",
+      "trace_id": "e6b58ef83751c455afb91f377b5b2379",
+      "span_id": "7f1368fb0eae566a",
+      "parent_span_id": "66859d99a690760b",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 52.394,
+      "end_offset_ms": 55.106,
+      "duration_ms": 2.712,
+      "status": "OK",
+      "attributes": {
+        "outcome": "executed",
+        "proposal_ref": "d7876fb82aa3909634061651"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "66859d99a690760b"
+        }
+      ]
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "lane": "mcp",
+      "trace_id": "e6b58ef83751c455afb91f377b5b2379",
+      "span_id": "66859d99a690760b",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 50.617,
+      "end_offset_ms": 55.277,
+      "duration_ms": 4.66,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "execute_approved_rollback",
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "2c036796ec9da853"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 9
+        }
+      ]
+    },
+    {
+      "name": "sqlite.audit.append",
+      "lane": "local",
+      "trace_id": "863052dc334d407a47bb8ecc335acc43",
+      "span_id": "8da52f475a810478",
+      "parent_span_id": "14ccc5e977611b7e",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 57.052,
+      "end_offset_ms": 57.282,
+      "duration_ms": 0.23,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "database_ref": "c123f215fbb02be8d6cf25dd",
+        "audit_event_id": 11
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "14ccc5e977611b7e"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 11
+        }
+      ]
+    },
+    {
+      "name": "service.verify",
+      "lane": "mcp",
+      "trace_id": "863052dc334d407a47bb8ecc335acc43",
+      "span_id": "0c9bf9dea4831695",
+      "parent_span_id": "14ccc5e977611b7e",
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 57.665,
+      "end_offset_ms": 58.445,
+      "duration_ms": 0.78,
+      "status": "OK",
+      "attributes": {
+        "outcome": "healthy"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "14ccc5e977611b7e"
+        }
+      ]
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "lane": "mcp",
+      "trace_id": "863052dc334d407a47bb8ecc335acc43",
+      "span_id": "14ccc5e977611b7e",
+      "parent_span_id": null,
+      "clock_domain": "706185b8235c1f6b",
+      "start_offset_ms": 55.725,
+      "end_offset_ms": 58.574,
+      "duration_ms": 2.849,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "verify_service_health",
+        "outcome": "ok"
+      },
+      "associations": [
+        {
+          "kind": "verified_local_parent_child",
+          "target_span_id": "8da52f475a810478"
+        },
+        {
+          "kind": "verified_application_identity",
+          "audit_event_id": 11
+        }
+      ]
+    }
+  ],
+  "audit_events": [
+    {
+      "id": 2,
+      "action": "agent_run_running",
+      "run_id": 1,
+      "confidence": "verified_application_identity",
+      "run_association_source": "same_process_span"
+    },
+    {
+      "id": 3,
+      "action": "tool_call",
+      "run_id": 1,
+      "confidence": "best_effort_run_window",
+      "run_association_source": "same_process_span",
+      "tool_name": "get_incident"
+    },
+    {
+      "id": 4,
+      "action": "tool_call",
+      "run_id": 1,
+      "confidence": "best_effort_run_window",
+      "run_association_source": "same_process_span",
+      "tool_name": "assess_remediation"
+    },
+    {
+      "id": 5,
+      "action": "tool_call",
+      "run_id": 1,
+      "confidence": "best_effort_run_window",
+      "run_association_source": "same_process_span",
+      "tool_name": "propose_rollback"
+    },
+    {
+      "id": 6,
+      "action": "proposal_created",
+      "run_id": null,
+      "confidence": "uncorrelated",
+      "run_association_source": null,
+      "proposal_label": "Proposal 1",
+      "proposal_confidence": "verified_application_identity"
+    },
+    {
+      "id": 7,
+      "action": "agent_run_success",
+      "run_id": 1,
+      "confidence": "verified_application_identity",
+      "run_association_source": "same_process_span"
+    },
+    {
+      "id": 8,
+      "action": "proposal_approved",
+      "run_id": null,
+      "confidence": "uncorrelated",
+      "run_association_source": null,
+      "proposal_label": "Proposal 1",
+      "proposal_confidence": "verified_application_identity"
+    },
+    {
+      "id": 9,
+      "action": "tool_call",
+      "run_id": null,
+      "confidence": "uncorrelated",
+      "run_association_source": null,
+      "tool_name": "execute_approved_rollback"
+    },
+    {
+      "id": 10,
+      "action": "rollback_executed",
+      "run_id": null,
+      "confidence": "uncorrelated",
+      "run_association_source": null,
+      "proposal_label": "Proposal 1",
+      "proposal_confidence": "verified_application_identity"
+    },
+    {
+      "id": 11,
+      "action": "tool_call",
+      "run_id": null,
+      "confidence": "uncorrelated",
+      "run_association_source": null,
+      "tool_name": "verify_service_health"
+    }
+  ],
+  "proposals": [
+    {
+      "label": "Proposal 1",
+      "status": "executed",
+      "origin": "MCP agent"
+    }
+  ],
+  "summary": {
+    "span_count": 37,
+    "audit_count": 10,
+    "error_spans": 0,
+    "interrupted_runs": 0
+  },
+  "limits": [
+    "No hosted Cominty queue, model or internal tool timing is available.",
+    "SDK and inbound MCP processes have independent clock domains.",
+    "Tool audit run IDs are best-effort latest-running-run assignments.",
+    "Missing or evicted spans cannot prove an operation did not occur."
+  ]
+}

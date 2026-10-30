@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from collections import deque
 from contextlib import contextmanager
 
@@ -45,7 +46,7 @@ _ENUMS = {
 }
 _INTS = {"run_id", "audit_event_id", "evidence_count", "missing_count", "input_tokens", "cached_tokens",
          "output_tokens", "http_status_code", "dropped_step_spans"}
-_REFS = {"incident_ref", "session_ref", "thread_ref", "message_ref", "proposal_ref"}
+_REFS = {"incident_ref", "session_ref", "thread_ref", "message_ref", "proposal_ref", "database_ref"}
 _COST = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,12})?$")
 _SPAN_NAMES = frozenset({
     "agent.investigation", "cominty.chat.invoke", "cominty.chat.stream", "cominty.progress.step",
@@ -87,10 +88,24 @@ def ref(value: object) -> str | None:
         return None
 
 
+def database_ref(path_supplier) -> str | None:
+    """Resolve a local database identity without letting tracing affect a call."""
+    if _provider is None:
+        return None
+    try:
+        return ref(path_supplier().resolve())
+    except Exception:
+        return None
+
+
 class BoundedMemoryExporter(SpanExporter):
     def __init__(self, capacity: int = 256):
         self._spans = deque(maxlen=capacity)
         self._lock = threading.Lock()
+        # Relative to this exporter only. The random domain prevents a viewer from
+        # aligning independent SDK and MCP processes by accident.
+        self._origin_ns = time.time_ns()
+        self._clock_domain = secrets.token_hex(8)
 
     def export(self, spans):
         try:
@@ -102,12 +117,18 @@ class BoundedMemoryExporter(SpanExporter):
                     # resource attributes and arbitrary SDK attributes are never retained.
                     attributes = {key: safe for key, value in item.attributes.items()
                                   if (safe := _safe(key, value)) is not None}
+                    start, end = item.start_time, item.end_time
+                    valid_duration = type(start) is int and type(end) is int and end >= start
+                    valid_offset = valid_duration and start >= self._origin_ns
                     self._spans.append({
                         "name": _safe_span_name(item.name),
                         "trace_id": f"{context.trace_id:032x}",
                         "span_id": f"{context.span_id:016x}",
                         "parent_span_id": f"{parent.span_id:016x}" if parent else None,
-                        "duration_ms": round((item.end_time - item.start_time) / 1_000_000, 3),
+                        "duration_ms": round((end - start) / 1_000_000, 3) if valid_duration else None,
+                        "start_offset_ms": round((start - self._origin_ns) / 1_000_000, 3) if valid_offset else None,
+                        "end_offset_ms": round((end - self._origin_ns) / 1_000_000, 3) if valid_offset else None,
+                        "clock_domain": self._clock_domain,
                         "status": item.status.status_code.name,
                         "attributes": attributes,
                     })

@@ -347,6 +347,7 @@ async def _run_agent(thread_id: str | None):
     if run_id is None:
         raise HTTPException(409,"An existing agent thread or unresolved run needs attention before another paid run.")
     telemetry.attribute(telemetry.current_span(), "run_id", run_id)
+    telemetry.attribute(telemetry.current_span(), "database_ref", telemetry.database_ref(store.db_path))
     telemetry.attribute(telemetry.current_span(), "incident_ref", telemetry.ref(incident_id))
     if reviewer_session.enabled():
         telemetry.attribute(telemetry.current_span(), "session_ref", telemetry.ref(os.getenv("CLOUDPILOT_SESSION_ID")))
@@ -354,6 +355,7 @@ async def _run_agent(thread_id: str | None):
     try:
         async with client:
             with telemetry.span("cominty.chat.invoke", kind=kind, run_id=run_id,
+                                database_ref=telemetry.database_ref(store.db_path),
                                 incident_ref=telemetry.ref(incident_id)) as invoke_span:
                 if thread_id:
                     run = await client.chat.send(thread_id, agent_id=agent_id, message=prompt, max_steps=8)
@@ -365,6 +367,7 @@ async def _run_agent(thread_id: str | None):
             # Saved before streaming, so the ids survive a lost stream, a cancelled request or a crash.
             store.record_agent_run(run_thread, kind, "running", message_id=message_id, run_id=run_id)
             with telemetry.span("cominty.chat.stream", kind=kind, run_id=run_id,
+                                database_ref=telemetry.database_ref(store.db_path),
                                 thread_ref=telemetry.ref(run_thread), message_ref=telemetry.ref(message_id)) as stream_span:
                 progress_spans = dropped_step_spans = 0
                 try:

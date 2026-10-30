@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "build:demo": "tsc --noEmit -p demo/tsconfig.json && vite build --config vite.demo.config.ts",
     "build:reviewer": "tsc --noEmit -p reviewer/tsconfig.json && vite build --config vite.reviewer.config.ts",
+    "build:explorer": "tsc --noEmit -p explorer/tsconfig.json && vite build --config vite.explorer.config.ts",
+    "test:explorer-browser": "npm run build:explorer && playwright test --config explorer/playwright.config.ts",
     "dev:reviewer": "vite --config vite.reviewer.config.ts --host 127.0.0.1",
     "test:reviewer-browser": "npm run build:reviewer && playwright test --config reviewer/playwright.config.ts",
     "preview:demo": "vite preview --config vite.demo.config.ts --host 127.0.0.1",
