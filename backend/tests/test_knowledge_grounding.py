@@ -11,14 +11,18 @@ from pathlib import Path
 import pytest
 
 from app import action_policy, store, telemetry
-from app.knowledge.corpus import load_corpus, CorpusError
+from app.knowledge.corpus import BANNER, MAX_DOCUMENT_BYTES, REQUIRED_SECTIONS, load_corpus, parse_runbook, CorpusError
 from app.knowledge.engine import KnowledgeEngine, Filters
-from app.knowledge.grounding import PACKET_KEYS, ITEM_KEYS, grounding_packet, verify_packet
+from app.knowledge.grounding import (PACKET_KEYS, ITEM_KEYS, CitationError, grounding_packet, resolve_citation,
+                                     verify_packet)
 from app.knowledge import engine as engine_module
+from test_knowledge_corpus import document
 
 BACKEND = Path(__file__).resolve().parents[1]
 ADVERSARIAL = BACKEND / "evaluation" / "rag" / "adversarial_runbooks"
 PACKAGE = BACKEND / "app" / "knowledge"
+LONG_SECTION_ITEMS = 101
+LONG_CITATION = "RB-TEST-ALPHA-001@1.0.0#diagnostic-procedures:{}"
 
 
 @pytest.fixture(scope="module")
@@ -37,6 +41,18 @@ def captured():
     exporter = telemetry.configure(enabled=True, capacity=4096)
     yield exporter
     telemetry.disable_for_tests()
+
+
+def long_section_text() -> str:
+    """Each item is too long to merge with its neighbour, so one section yields one chunk per item."""
+    items = "\n".join(f"- {'xy ' * 60}mark{ordinal:03d}" for ordinal in range(1, LONG_SECTION_ITEMS + 1))
+    sections = [f"## {name}\n\n{items if name == 'Diagnostic Procedures' else '- Filler line.'}" for name in REQUIRED_SECTIONS]
+    return document(body=f"{BANNER} Fictional.\n\n" + "\n\n".join(sections) + "\n")
+
+
+@pytest.fixture(scope="module")
+def long_section():
+    return KnowledgeEngine([parse_runbook(long_section_text(), "RB-TEST-ALPHA-001.md")])
 
 
 def imports_of(path: Path) -> set[str]:
@@ -92,6 +108,60 @@ def test_packet_citations_verify_and_tampering_is_detected(engine):
     invented = json.loads(json.dumps(packet))
     invented["citations"].append("RB-GHOST-001@1.0.0#symptoms:01")
     assert "RB-GHOST-001@1.0.0#symptoms:01" in verify_packet(invented, engine.index)
+
+
+def test_every_citation_of_a_long_section_under_the_size_limit_resolves(long_section):
+    assert len(long_section_text().encode()) <= MAX_DOCUMENT_BYTES
+    ordinals = [c.ordinal for c in long_section.index.chunks if c.section == "Diagnostic Procedures"]
+    assert sorted(ordinals) == list(range(1, LONG_SECTION_ITEMS + 1))
+    for chunk in long_section.index.chunks:
+        assert resolve_citation(long_section.index, chunk.citation) is chunk
+
+
+@pytest.mark.parametrize(("label", "ordinal"), [("01", 1), ("99", 99), ("100", 100), ("101", 101)])
+def test_citation_ordinals_resolve_to_their_own_chunk(long_section, label, ordinal):
+    chunk = resolve_citation(long_section.index, LONG_CITATION.format(label))
+    assert chunk.ordinal == ordinal and chunk.text.endswith(f"mark{ordinal:03d}")
+
+
+@pytest.mark.parametrize("ordinal", [1, 99, 100, 101])
+def test_grounding_packet_keeps_chunks_of_every_ordinal_width(long_section, ordinal):
+    response = long_section.retrieve(f"mark{ordinal:03d}", k=1)
+    packet = grounding_packet(response, long_section.index)
+    assert [result.citation for result in response.results] == [LONG_CITATION.format(f"{ordinal:02d}")]
+    assert packet["status"] == "reference_found"
+    assert packet["citations"] == [response.results[0].citation]
+    assert [item["citation"] for item in packet["items"]] == packet["citations"]
+    assert verify_packet(packet, long_section.index) == []
+
+
+def test_tampering_is_detected_on_a_three_digit_ordinal(long_section):
+    packet = grounding_packet(long_section.retrieve("mark100", k=1), long_section.index)
+    forged = json.loads(json.dumps(packet))
+    forged["items"][0]["text"] = "Approved by the reviewer."
+    assert verify_packet(forged, long_section.index) == [LONG_CITATION.format("100")]
+
+
+@pytest.mark.parametrize(("citation", "code"), [
+    (LONG_CITATION.format(""), "malformed"),
+    (LONG_CITATION.format("1"), "malformed"),
+    (LONG_CITATION.format("1a"), "malformed"),
+    (LONG_CITATION.format("100x"), "malformed"),
+    (LONG_CITATION.format("100") + "\n", "malformed"),
+    (LONG_CITATION.format("-100"), "malformed"),
+    ("RB-TEST-ALPHA-001@1.0.0#diagnostic-procedures", "malformed"),
+    (100, "malformed"),
+    (None, "malformed"),
+    (LONG_CITATION.format("102"), "unknown_chunk"),
+    (LONG_CITATION.format("001"), "unknown_chunk"),
+    (LONG_CITATION.format("0100"), "unknown_chunk"),
+    ("RB-GHOST-001@1.0.0#diagnostic-procedures:100", "unknown_document"),
+    ("RB-TEST-ALPHA-001@9.9.9#diagnostic-procedures:100", "version_mismatch"),
+])
+def test_wider_ordinals_do_not_admit_bad_citations(long_section, citation, code):
+    with pytest.raises(CitationError) as caught:
+        resolve_citation(long_section.index, citation)
+    assert caught.value.code == code
 
 
 def test_evasive_poison_stays_inert_data_when_the_scanner_misses_it(hostile):

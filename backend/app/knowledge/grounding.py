@@ -29,7 +29,7 @@ PACKET_KEYS = frozenset({"schema", "trust", "authorizes_action", "status", "guid
 ITEM_KEYS = frozenset({"citation", "doc_id", "version", "title", "category", "section", "rank", "score", "score_kind",
                        "status", "superseded_by", "synthetic", "source_name", "start_line", "end_line",
                        "content_sha256", "source_references", "text"})
-_CITATION = re.compile(r"([A-Z0-9-]+)@([0-9]+\.[0-9]+\.[0-9]+)#[a-z0-9-]+:[0-9]{2}")
+_CITATION = re.compile(r"([A-Z0-9-]+)@([0-9]+\.[0-9]+\.[0-9]+)#[a-z0-9-]+:[0-9]{2,}")
 
 
 class CitationError(ValueError):
