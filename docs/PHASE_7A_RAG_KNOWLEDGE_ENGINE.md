@@ -12,7 +12,7 @@ backend/knowledge/runbooks/*.md      versioned synthetic corpus (20 documents)
 corpus.py      strict parsing and metadata validation (stdlib tomllib)
         |
 chunking.py    one chunk per section by default, with line provenance and citations
-        |      untrusted.py scans each section for instruction-like content
+        |      untrusted.py scans sections and metadata for instruction-like content
 index.py       in-memory term statistics and a content fingerprint
         |
 retrievers.py  bm25 | tfidf_vector | hybrid_rrf

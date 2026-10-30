@@ -87,9 +87,11 @@ def _grouped(blocks: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
 
 def chunk_runbook(book: Runbook) -> tuple[Chunk, ...]:
     chunks = []
+    # Titles, tags and reference titles reach results too, so they are as untrusted as the body.
+    metadata = "\n".join((book.title, *book.tags, *(item["title"] for item in book.source_references)))
     for section in book.sections:
         slug = _slug(section.name)
-        signals = scan_untrusted("\n".join(section.lines))
+        signals = tuple(sorted({*scan_untrusted(metadata), *scan_untrusted("\n".join(section.lines))}))
         for ordinal, (start, end, text) in enumerate(_grouped(_blocks(section)), start=1):
             chunks.append(Chunk(
                 citation=f"{book.doc_id}@{book.version}#{slug}:{ordinal:02d}", doc_id=book.doc_id, version=book.version,
