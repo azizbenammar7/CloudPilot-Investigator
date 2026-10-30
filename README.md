@@ -95,6 +95,17 @@ python scripts/evaluate_agent.py --output-dir /tmp/cloudpilot-agent-eval
 
 The command writes `report.json` and `report.md`. Local duration is measured; billable cost and agent unsafe-action attempts remain unset because no agent runs. The fixtures cover the supported timeout rollback, an unsupported target, external dependency symptoms, CrashLoopBackOff, missing historical metrics, database connection exhaustion, unconfirmed deployment timing, malicious log instructions, ambiguous evidence, duplicate approval/execution attempts, and counterfactuals removing timeout logs, invalidating chronology, and normalizing current service metrics.
 
+## RAG Incident Knowledge Engine (Phase 7A)
+
+The [offline knowledge engine](docs/PHASE_7A_RAG_KNOWLEDGE_ENGINE.md) retrieves 20 clearly synthetic runbooks with versioned citations, and refuses to answer when nothing relevant is found. Retrieved text is untrusted data with no code path to approvals, policy, OAuth or MCP tools. **It is not connected to any agent**, adds no MCP tool, and generates no answers.
+
+```bash
+python scripts/knowledge.py search "TLS certificate expiration" --k 3
+python scripts/evaluate_rag.py --output-dir /tmp/cloudpilot-rag-eval
+```
+
+The [retrieval benchmark](docs/RAG_EVALUATION_RESULTS.md) has 96 labelled queries with a held-out split. Exact and near-miss retrieval are strong, but held-out paraphrase recall is low (0.1) because the abstention gate drops them. All strategies are lexical; semantic embeddings were not evaluated. These figures measure retrieval only, **not agent decision quality**.
+
 ## Local installation and startup
 
 Use Python 3.12 or 3.13 and Node.js 22. Work in a private local checkout; copy `.env.example` to `.env` and fill values privately. Keep `.env` out of Git. Set both services to the same absolute `CLOUDPILOT_DB_PATH`. For the completed sandbox, use the existing database and do not reseed it.
@@ -117,7 +128,7 @@ Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's m
 
 ## Validation and delivery
 
-GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, dependency audits, supervised reviewer browser checks, and static public-demo browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
+GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, the retrieval benchmark, dependency audits, supervised reviewer browser checks, and static public-demo browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
 
 The [demo storyboard and narration](docs/DEMO_PLAN.md) use recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the original invitation; some of its historical status lines predate the owner's reported submission. This repository is the source and evidence package.
 
