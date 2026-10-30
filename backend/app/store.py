@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .action_policy import assess_rollback
-from . import reviewer_session
+from . import reviewer_session, telemetry
 
 
 def now() -> str:
@@ -233,11 +233,16 @@ def create_reviewer_fixture(incident_id: str, session_id: str, expires_at: str):
 
 
 def _audit(db, actor: str, action: str, detail: str, principal: str | None = None, run_id: int | None = None):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewer_sessions'").fetchone():
-        db.execute("INSERT INTO audit (at, actor, action, detail, principal, run_id) VALUES (?,?,?,?,?,?)",
-                   (now(), actor, action, detail, principal, run_id))
-    else:
-        db.execute("INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)", (now(), actor, action, detail))
+    association = action == "tool_call" and run_id is not None
+    with telemetry.span("sqlite.audit.append", audit_action=action, run_id=run_id,
+                        correlation_method="run_window" if association else None,
+                        confidence="best_effort" if association else None) as current:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewer_sessions'").fetchone():
+            cursor = db.execute("INSERT INTO audit (at, actor, action, detail, principal, run_id) VALUES (?,?,?,?,?,?)",
+                                (now(), actor, action, detail, principal, run_id))
+        else:
+            cursor = db.execute("INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)", (now(), actor, action, detail))
+        telemetry.attribute(current, "audit_event_id", cursor.lastrowid)
 
 
 def _one(query: str, args=()):
@@ -287,6 +292,8 @@ def get_action_assessment(incident_id: str, target_release: str) -> dict:
         return assess_rollback(db, incident_id, target_release, baseline())
 
 
+@telemetry.observed("sqlite.no_action.record", lambda result: {"decision": result.get("decision"),
+                    "outcome": "error" if "error" in result else "ok"})
 def record_no_action(incident_id: str, decision: str, reason: str, actor: str = "mcp-agent") -> dict:
     if reviewer_session.enabled() and incident_id != reviewer_session.assert_active()["incident_id"]:
         return {"error": "incident outside reviewer session"}
@@ -356,6 +363,7 @@ def reviewer_session_info(reviewer_id: str) -> dict:
     return {**session, "grants": grants}
 
 
+@telemetry.observed("reviewer.grant.issue", lambda result: {"kind": result["kind"], "outcome": "granted"})
 def issue_run_grant(kind: str, reviewer_id: str, lifetime_minutes: int = 10) -> dict:
     """Called only by the local owner CLI; a grant authorizes one message, not an amount of money."""
     if not reviewer_session.enabled() or kind not in ("investigate", "continue") or not 1 <= lifetime_minutes <= 60:
@@ -395,6 +403,7 @@ def close_reviewer_session() -> None:
         _audit(db, "owner", "reviewer_session_closed", session["id"], principal="owner")
 
 
+@telemetry.observed("sqlite.agent_run.record", lambda result: {"run_id": result["id"], "outcome": "ok"})
 def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str = "",
                      trace: list | None = None, error: str | None = None, message_id: str | None = None,
                      outcome: str | None = None, cost: dict | None = None, questions: list | None = None,
@@ -423,6 +432,7 @@ def record_agent_run(thread_id: str | None, kind: str, status: str, summary: str
         return {"id": run_id}
 
 
+@telemetry.observed("reviewer.run.reserve", lambda result: {"run_id": result, "outcome": "granted" if result else "conflict"})
 def reserve_agent_run(thread_id: str | None, kind: str, incident_id: str = "INC-1042") -> int | None:
     """Claim the next paid run across backend workers before contacting Cominty.
 
@@ -566,6 +576,8 @@ def run_outcome(kind: str, since: str, asked_questions: bool, incident_id: str =
     return "incomplete"
 
 
+@telemetry.observed("sqlite.proposal.create", lambda result: {"outcome": result.get("status", "error"),
+                    "proposal_ref": telemetry.ref(result.get("id"))})
 def propose_rollback(incident_id: str, target_release: str, reason: str, actor: str = "mcp-agent") -> dict:
     if reviewer_session.enabled() and incident_id != reviewer_session.assert_active()["incident_id"]:
         return {"error": "incident outside reviewer session"}
@@ -601,6 +613,9 @@ def propose_rollback(incident_id: str, target_release: str, reason: str, actor: 
                 "created_at":ts,"updated_at":ts,"created_by":actor}
 
 
+@telemetry.observed("reviewer.proposal.decide", lambda result: {"decision": result.get("status"),
+                    "proposal_ref": telemetry.ref(result.get("id")),
+                    "outcome": "error" if "error" in result else "ok"})
 def decide_proposal(proposal_id: str, approve: bool, reviewer_id: str | None = None) -> dict:
     """ONLY call from authenticated human-facing route (never expose as an MCP tool)."""
     initialize()
@@ -628,6 +643,8 @@ def decide_proposal(proposal_id: str, approve: bool, reviewer_id: str | None = N
         return {"id":proposal_id,"status":status}
 
 
+@telemetry.observed("sqlite.rollback.execute", lambda result: {"outcome": result.get("status", "error"),
+                    "proposal_ref": telemetry.ref(result.get("id"))})
 def execute_approved_rollback(proposal_id: str, actor: str = "mcp-agent") -> dict:
     """Only a pre-approved proposal can change the simulated environment."""
     initialize()

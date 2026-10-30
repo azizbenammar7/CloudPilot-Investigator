@@ -16,7 +16,7 @@ from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from . import store, reviewer_session
+from . import store, reviewer_session, telemetry
 from .mcp_auth import AuthConfig, CloudPilotOAuthProvider, ConfigError, LOOPBACK, SecurityMiddleware, load_config
 
 # The MCP protocol does not tell us who the caller is; "mcp-agent" records that the call
@@ -111,7 +111,10 @@ def verify_service_health(ctx: Context, service_id: str = "checkout-api") -> dic
     """Inspect service health AFTER an action, against the pre-incident baseline; never fabricate verification."""
     _service(service_id)
     _record(ctx, "verify_service_health", service_id=service_id)
-    return store.get_metrics(service_id)
+    with telemetry.span("service.verify") as current:
+        result = store.get_metrics(service_id)
+        telemetry.attribute(current, "outcome", result.get("status", "unknown"))
+        return result
 
 
 def assess_remediation(ctx: Context, incident_id: str, target_release: str) -> dict:
@@ -134,12 +137,17 @@ TOOLS = [get_incident, get_service_metrics, get_recent_logs, get_deployment_hist
 
 class StrictMCPServer(MCPServer):
     async def call_tool(self, name, arguments, context=None):
-        tool = self._tool_manager.get_tool(name)
-        if tool and isinstance(arguments, dict):
-            unexpected = set(arguments) - set(tool.parameters.get("properties", {}))
-            if unexpected:
-                raise ToolError(f"Unexpected arguments for {name}: {', '.join(sorted(unexpected))}")
-        return await super().call_tool(name, arguments, context)
+        with telemetry.span("mcp.tool.invoke", tool_name=name) as current:
+            tool = self._tool_manager.get_tool(name)
+            if tool and isinstance(arguments, dict):
+                unexpected = set(arguments) - set(tool.parameters.get("properties", {}))
+                if unexpected:
+                    raise ToolError(f"Unexpected arguments for {name}: {', '.join(sorted(unexpected))}")
+            result = await super().call_tool(name, arguments, context)
+            telemetry.attribute(current, "outcome", "error" if result.is_error else "ok")
+            if result.is_error:
+                telemetry.mark_error(current)
+            return result
 
 
 def build_server(auth: AuthConfig | None = None) -> MCPServer:
@@ -174,6 +182,7 @@ def log_config() -> dict:
 
 
 def create_http_app(auth: AuthConfig):
+    telemetry.configure_from_env()
     app = build_server(auth).streamable_http_app(transport_security=auth.transport_security())
     return SecurityMiddleware(app, auth)
 

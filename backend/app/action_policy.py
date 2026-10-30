@@ -7,8 +7,12 @@ Unknown incidents have no supported remediation rule.
 import re
 import sqlite3
 from datetime import datetime
+from . import telemetry
 
 
+@telemetry.observed("policy.assess", lambda result: {"decision": result["status"],
+                    "evidence_count": len(result["evidence_refs"]),
+                    "missing_count": len(result["missing_evidence"])})
 def assess_rollback(db, incident_id: str, target_release: str, baseline: dict) -> dict:
     incident = db.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
     if not incident or incident["status"] != "open":
