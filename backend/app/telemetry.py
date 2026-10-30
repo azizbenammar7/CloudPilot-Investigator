@@ -1,0 +1,220 @@
+"""Offline, opt-in OpenTelemetry tracing for boundaries controlled by CloudPilot.
+
+No global provider, network exporter, automatic instrumentation, or inbound trace
+context extraction is installed. The only exporter retains a bounded safe projection.
+"""
+from __future__ import annotations
+
+import functools
+import hashlib
+import hmac
+import inspect
+import os
+import re
+import secrets
+import threading
+from collections import deque
+from contextlib import contextmanager
+
+from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.trace import Status, StatusCode
+
+
+_ENUMS = {
+    "kind": {"investigate", "continue"},
+    "decision": {"supported", "unsupported_target", "insufficient_evidence", "approved", "rejected",
+                 "needs_more_evidence", "no_action"},
+    "outcome": {"success", "failed", "interrupted", "incomplete", "granted", "denied", "conflict", "running",
+                "executed", "already_executed", "pending", "approved", "rejected", "error", "ok",
+                "healthy", "degraded", "unknown"},
+    "tool_name": {"get_incident", "get_service_metrics", "get_recent_logs", "get_deployment_history",
+                  "assess_remediation", "propose_rollback", "get_rollback_proposals", "execute_approved_rollback",
+                  "verify_service_health", "record_no_action"},
+    "step_kind": {"tool_call", "llm_step", "result", "unknown"},
+    "http_method": {"POST"},
+    "http_route": {"/api/investigations", "/api/investigations/{thread_id}/continue"},
+    "http_status_class": {"2xx", "4xx", "5xx"},
+    "correlation_method": {"run_window", "local_parent"},
+    "confidence": {"best_effort", "verified_local"},
+    "audit_action": {"run_grant_issued", "run_grant_consumed", "proposal_created", "proposal_approved",
+                     "proposal_rejected", "rollback_executed", "investigation_no_action", "tool_call",
+                     "agent_run_running", "agent_run_success", "agent_run_failed", "agent_run_interrupted"},
+}
+_INTS = {"run_id", "audit_event_id", "evidence_count", "missing_count", "input_tokens", "cached_tokens",
+         "output_tokens", "http_status_code", "dropped_step_spans"}
+_REFS = {"incident_ref", "session_ref", "thread_ref", "message_ref", "proposal_ref"}
+_COST = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,12})?$")
+_provider: TracerProvider | None = None
+_exporter: "BoundedMemoryExporter | None" = None
+_key = secrets.token_bytes(32)
+_lock = threading.Lock()
+
+
+def _safe(key: str, value):
+    if key in _ENUMS and isinstance(value, str) and value in _ENUMS[key]:
+        return value
+    if key in _INTS and type(value) is int and 0 <= value <= 10**15:
+        return value
+    if key in _REFS and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{24}", value):
+        return value
+    if key == "cost_total" and isinstance(value, str) and _COST.fullmatch(value):
+        return value
+    return None
+
+
+def ref(value: object) -> str | None:
+    """Process-local HMAC reference; never export a raw external identifier."""
+    if value is None or _provider is None:
+        return None
+    return hmac.new(_key, str(value).encode(), hashlib.sha256).hexdigest()[:24]
+
+
+class BoundedMemoryExporter(SpanExporter):
+    def __init__(self, capacity: int = 256):
+        self._spans = deque(maxlen=capacity)
+        self._lock = threading.Lock()
+
+    def export(self, spans):
+        try:
+            with self._lock:
+                for item in spans:
+                    context = item.get_span_context()
+                    parent = item.parent
+                    # Second allowlist at the export boundary. Events, exception text,
+                    # resource attributes and arbitrary SDK attributes are never retained.
+                    attributes = {key: safe for key, value in item.attributes.items()
+                                  if (safe := _safe(key, value)) is not None}
+                    self._spans.append({
+                        "name": item.name,
+                        "trace_id": f"{context.trace_id:032x}",
+                        "span_id": f"{context.span_id:016x}",
+                        "parent_span_id": f"{parent.span_id:016x}" if parent else None,
+                        "duration_ms": round((item.end_time - item.start_time) / 1_000_000, 3),
+                        "status": item.status.status_code.name,
+                        "attributes": attributes,
+                    })
+        except Exception:
+            # A broken exporter must not change an authorization or action result.
+            return SpanExportResult.FAILURE
+        return SpanExportResult.SUCCESS
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return list(self._spans)
+
+    def shutdown(self):
+        pass
+
+
+def configure(*, enabled: bool = False, capacity: int = 256) -> BoundedMemoryExporter | None:
+    """Idempotent local setup. Never calls trace.set_tracer_provider()."""
+    global _provider, _exporter
+    if not enabled:
+        return None
+    if not 1 <= capacity <= 4096:
+        raise ValueError("Telemetry capacity must be 1..4096")
+    with _lock:
+        if _provider is None:
+            exporter = BoundedMemoryExporter(capacity)
+            provider = TracerProvider(resource=Resource.create({"service.name": "cloudpilot-investigator"}))
+            provider.add_span_processor(SimpleSpanProcessor(exporter))
+            _provider, _exporter = provider, exporter
+        return _exporter
+
+
+def configure_from_env():
+    return configure(enabled=os.getenv("CLOUDPILOT_OTEL_ENABLED") == "1")
+
+
+def disable_for_tests():
+    """Only test fixtures should reset the process-local provider."""
+    global _provider, _exporter
+    with _lock:
+        if _provider is not None:
+            _provider.shutdown()
+        _provider = _exporter = None
+
+
+class _Noop:
+    def set_attribute(self, *_):
+        pass
+
+    def set_status(self, *_):
+        pass
+
+
+@contextmanager
+def span(name: str, **attributes):
+    provider = _provider
+    if provider is None:
+        yield _Noop()
+        return
+    scope = None
+    try:
+        tracer = provider.get_tracer("cloudpilot.agent_observability")
+        scope = tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False)
+        current = scope.__enter__()
+    except Exception:
+        if scope is not None:
+            try:
+                scope.__exit__(None, None, None)
+            except Exception:
+                pass
+        yield _Noop()
+        return
+    for key, value in attributes.items():
+        attribute(current, key, value)
+    try:
+        yield current
+    except BaseException:
+        current.set_status(Status(StatusCode.ERROR))
+        raise
+    else:
+        if current.status.status_code == StatusCode.UNSET:
+            current.set_status(Status(StatusCode.OK))
+    finally:
+        try:
+            scope.__exit__(None, None, None)
+        except Exception:
+            pass
+
+
+def attribute(current, key: str, value):
+    try:
+        if (safe := _safe(key, value)) is not None:
+            current.set_attribute(key, safe)
+    except Exception:
+        pass
+
+
+def current_span():
+    return trace.get_current_span() if _provider is not None else _Noop()
+
+
+def observed(name: str, result_fields=None):
+    """Wrap a synchronous policy or SQLite boundary without changing its result."""
+    def decorate(function):
+        if inspect.iscoroutinefunction(function):
+            @functools.wraps(function)
+            async def async_wrapped(*args, **kwargs):
+                with span(name):
+                    return await function(*args, **kwargs)
+            return async_wrapped
+        @functools.wraps(function)
+        def wrapped(*args, **kwargs):
+            with span(name) as current:
+                result = function(*args, **kwargs)
+                if result_fields:
+                    try:
+                        for key, value in result_fields(result).items():
+                            attribute(current, key, value)
+                        if isinstance(result, dict) and "error" in result:
+                            current.set_status(Status(StatusCode.ERROR))
+                    except Exception:
+                        pass
+                return result
+        return wrapped
+    return decorate

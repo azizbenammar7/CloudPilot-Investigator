@@ -1,0 +1,336 @@
+{
+  "mode": "mocked-offline",
+  "outcome": "proposal_pending",
+  "spans": [
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "0df3ede6981a6b924d74dab9d7b57b5a",
+      "span_id": "4e401ffcc48b73d5",
+      "parent_span_id": null,
+      "duration_ms": 0.12,
+      "status": "OK",
+      "attributes": {
+        "audit_event_id": 1
+      }
+    },
+    {
+      "name": "reviewer.run.reserve",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "fe03cb5b3d2b29da",
+      "parent_span_id": "e4698fe7f301837b",
+      "duration_ms": 1.319,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "outcome": "granted"
+      }
+    },
+    {
+      "name": "cominty.chat.invoke",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "8c546675c96bc8dc",
+      "parent_span_id": "e4698fe7f301837b",
+      "duration_ms": 0.037,
+      "status": "OK",
+      "attributes": {
+        "kind": "investigate",
+        "run_id": 1,
+        "incident_ref": "b20a85b8bc326577620a7d67",
+        "thread_ref": "1aa5167546c4d1e4f9f69f52"
+      }
+    },
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "09f805e247295fac",
+      "parent_span_id": "9794d5c62ebc6c40",
+      "duration_ms": 0.077,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "agent_run_running",
+        "audit_event_id": 2
+      }
+    },
+    {
+      "name": "sqlite.agent_run.record",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "9794d5c62ebc6c40",
+      "parent_span_id": "e4698fe7f301837b",
+      "duration_ms": 1.622,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "outcome": "ok"
+      }
+    },
+    {
+      "name": "cominty.progress.step",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "78ed193b4d10ba3d",
+      "parent_span_id": "c24c20f474a588f0",
+      "duration_ms": 0.071,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "get_incident"
+      }
+    },
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "cd544ba6ed631ed1272fbbe9f1eae5f6",
+      "span_id": "1305de64e89aa200",
+      "parent_span_id": "dc557ce282df0ba4",
+      "duration_ms": 0.259,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "run_id": 1,
+        "correlation_method": "run_window",
+        "confidence": "best_effort",
+        "audit_event_id": 3
+      }
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "trace_id": "cd544ba6ed631ed1272fbbe9f1eae5f6",
+      "span_id": "dc557ce282df0ba4",
+      "parent_span_id": null,
+      "duration_ms": 3.055,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "get_incident",
+        "outcome": "ok"
+      }
+    },
+    {
+      "name": "cominty.progress.step",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "b2a88bfa4ad43057",
+      "parent_span_id": "c24c20f474a588f0",
+      "duration_ms": 0.031,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "get_incident"
+      }
+    },
+    {
+      "name": "cominty.progress.step",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "b4a5618f46569c71",
+      "parent_span_id": "c24c20f474a588f0",
+      "duration_ms": 0.022,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "assess_remediation"
+      }
+    },
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "313ba5e457b8a83a972038fad4dfff4d",
+      "span_id": "b4b09d221ea38dde",
+      "parent_span_id": "c6b82ce4f73a502c",
+      "duration_ms": 0.219,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "run_id": 1,
+        "correlation_method": "run_window",
+        "confidence": "best_effort",
+        "audit_event_id": 4
+      }
+    },
+    {
+      "name": "policy.assess",
+      "trace_id": "313ba5e457b8a83a972038fad4dfff4d",
+      "span_id": "f37ef2850237050e",
+      "parent_span_id": "c6b82ce4f73a502c",
+      "duration_ms": 0.395,
+      "status": "OK",
+      "attributes": {
+        "decision": "supported",
+        "evidence_count": 7,
+        "missing_count": 0
+      }
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "trace_id": "313ba5e457b8a83a972038fad4dfff4d",
+      "span_id": "c6b82ce4f73a502c",
+      "parent_span_id": null,
+      "duration_ms": 2.754,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "assess_remediation",
+        "outcome": "ok"
+      }
+    },
+    {
+      "name": "cominty.progress.step",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "6b079af6882307e2",
+      "parent_span_id": "c24c20f474a588f0",
+      "duration_ms": 0.028,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "assess_remediation"
+      }
+    },
+    {
+      "name": "cominty.progress.step",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "93c7cd47a3b54566",
+      "parent_span_id": "c24c20f474a588f0",
+      "duration_ms": 0.022,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "propose_rollback"
+      }
+    },
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "a10a7c594c0547aefbe91ab47fff5183",
+      "span_id": "8222ea89a0b7ad4c",
+      "parent_span_id": "11a6c868f14d42b7",
+      "duration_ms": 0.187,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "tool_call",
+        "run_id": 1,
+        "correlation_method": "run_window",
+        "confidence": "best_effort",
+        "audit_event_id": 5
+      }
+    },
+    {
+      "name": "policy.assess",
+      "trace_id": "a10a7c594c0547aefbe91ab47fff5183",
+      "span_id": "c709599a1c238c98",
+      "parent_span_id": "e76da430a5337d94",
+      "duration_ms": 0.106,
+      "status": "OK",
+      "attributes": {
+        "decision": "supported",
+        "evidence_count": 7,
+        "missing_count": 0
+      }
+    },
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "a10a7c594c0547aefbe91ab47fff5183",
+      "span_id": "1beead67416b0446",
+      "parent_span_id": "e76da430a5337d94",
+      "duration_ms": 0.073,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "proposal_created",
+        "audit_event_id": 6
+      }
+    },
+    {
+      "name": "sqlite.proposal.create",
+      "trace_id": "a10a7c594c0547aefbe91ab47fff5183",
+      "span_id": "e76da430a5337d94",
+      "parent_span_id": "11a6c868f14d42b7",
+      "duration_ms": 1.59,
+      "status": "OK",
+      "attributes": {
+        "outcome": "pending",
+        "proposal_ref": "6e0ae5e2c3879a271f4fb00a"
+      }
+    },
+    {
+      "name": "mcp.tool.invoke",
+      "trace_id": "a10a7c594c0547aefbe91ab47fff5183",
+      "span_id": "11a6c868f14d42b7",
+      "parent_span_id": null,
+      "duration_ms": 3.049,
+      "status": "OK",
+      "attributes": {
+        "tool_name": "propose_rollback",
+        "outcome": "ok"
+      }
+    },
+    {
+      "name": "cominty.progress.step",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "58abea6b0f9cf612",
+      "parent_span_id": "c24c20f474a588f0",
+      "duration_ms": 0.023,
+      "status": "OK",
+      "attributes": {
+        "step_kind": "tool_call",
+        "tool_name": "propose_rollback"
+      }
+    },
+    {
+      "name": "cominty.chat.stream",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "c24c20f474a588f0",
+      "parent_span_id": "e4698fe7f301837b",
+      "duration_ms": 9.735,
+      "status": "OK",
+      "attributes": {
+        "kind": "investigate",
+        "run_id": 1,
+        "thread_ref": "1aa5167546c4d1e4f9f69f52",
+        "message_ref": "705670a80bc7722fc9a24308",
+        "outcome": "success",
+        "dropped_step_spans": 0
+      }
+    },
+    {
+      "name": "sqlite.audit.append",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "5ed757ad7f2408a5",
+      "parent_span_id": "cd36f7355e049416",
+      "duration_ms": 0.062,
+      "status": "OK",
+      "attributes": {
+        "audit_action": "agent_run_success",
+        "audit_event_id": 7
+      }
+    },
+    {
+      "name": "sqlite.agent_run.record",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "cd36f7355e049416",
+      "parent_span_id": "e4698fe7f301837b",
+      "duration_ms": 1.331,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "outcome": "ok"
+      }
+    },
+    {
+      "name": "agent.investigation",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "e4698fe7f301837b",
+      "parent_span_id": "970ebee673a65efa",
+      "duration_ms": 21.357,
+      "status": "OK",
+      "attributes": {
+        "run_id": 1,
+        "incident_ref": "b20a85b8bc326577620a7d67"
+      }
+    },
+    {
+      "name": "http.investigation",
+      "trace_id": "c26f04b55db7eea4e8a8a2f31327e5d4",
+      "span_id": "970ebee673a65efa",
+      "parent_span_id": null,
+      "duration_ms": 25.026,
+      "status": "OK",
+      "attributes": {
+        "http_method": "POST",
+        "http_route": "/api/investigations",
+        "http_status_code": 200,
+        "http_status_class": "2xx"
+      }
+    }
+  ]
+}

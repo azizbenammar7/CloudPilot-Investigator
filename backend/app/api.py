@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import evidence, replay, store, reviewer_session
+from . import evidence, replay, store, reviewer_session, telemetry
 
 log = logging.getLogger("cloudpilot")
 # One agent run at a time: protects Cominty credits from double clicks and keeps runs ordered.
@@ -30,6 +30,7 @@ def active_incident_id() -> str:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    telemetry.configure_from_env()
     if reviewer_session.enabled():
         reviewer_session.assert_active()
         owner = os.getenv("CLOUDPILOT_ADMIN_TOKEN", "")
@@ -45,6 +46,21 @@ app = FastAPI(title="CloudPilot AI", version="0.1.0", lifespan=lifespan)
 
 @app.middleware("http")
 async def reviewer_headers(request, call_next):
+    path = request.url.path
+    route = ("/api/investigations" if path == "/api/investigations" else
+             "/api/investigations/{thread_id}/continue" if path.startswith("/api/investigations/") and path.endswith("/continue") else None)
+    if route:
+        with telemetry.span("http.investigation", http_method=request.method, http_route=route) as current:
+            response = await _reviewer_headers(request, call_next)
+            telemetry.attribute(current, "http_status_code", response.status_code)
+            telemetry.attribute(current, "http_status_class", f"{response.status_code // 100}xx")
+            if response.status_code >= 500:
+                current.set_status(telemetry.Status(telemetry.StatusCode.ERROR))
+            return response
+    return await _reviewer_headers(request, call_next)
+
+
+async def _reviewer_headers(request, call_next):
     if reviewer_session.enabled():
         try:
             local_peer = bool(request.client and ipaddress.ip_address(request.client.host).is_loopback)
@@ -280,6 +296,7 @@ def _cost(cost) -> dict:
             "output_tokens": cost.output_tokens, "failed": cost.failed}
 
 
+@telemetry.observed("agent.investigation")
 async def _run_agent(thread_id: str | None):
     incident_id = active_incident_id()
     incident = store.get_incident(incident_id)
@@ -329,23 +346,54 @@ async def _run_agent(thread_id: str | None):
     run_id = store.reserve_agent_run(thread_id, kind, incident_id)
     if run_id is None:
         raise HTTPException(409,"An existing agent thread or unresolved run needs attention before another paid run.")
+    telemetry.attribute(telemetry.current_span(), "run_id", run_id)
+    telemetry.attribute(telemetry.current_span(), "incident_ref", telemetry.ref(incident_id))
+    if reviewer_session.enabled():
+        telemetry.attribute(telemetry.current_span(), "session_ref", telemetry.ref(os.getenv("CLOUDPILOT_SESSION_ID")))
     run_thread, message_id, cost = thread_id, None, None
     try:
         async with client:
-            if thread_id:
-                run = await client.chat.send(thread_id, agent_id=agent_id, message=prompt, max_steps=8)
-            else:
-                run = await client.chat.start(agent_id=agent_id, message=prompt, name=f"CloudPilot {incident_id}", max_steps=8)
-                run_thread = str(run.thread.id)
+            with telemetry.span("cominty.chat.invoke", kind=kind, run_id=run_id,
+                                incident_ref=telemetry.ref(incident_id)) as invoke_span:
+                if thread_id:
+                    run = await client.chat.send(thread_id, agent_id=agent_id, message=prompt, max_steps=8)
+                else:
+                    run = await client.chat.start(agent_id=agent_id, message=prompt, name=f"CloudPilot {incident_id}", max_steps=8)
+                    run_thread = str(run.thread.id)
+                telemetry.attribute(invoke_span, "thread_ref", telemetry.ref(run_thread))
             message_id = str(run.message_id)
             # Saved before streaming, so the ids survive a lost stream, a cancelled request or a crash.
             store.record_agent_run(run_thread, kind, "running", message_id=message_id, run_id=run_id)
-            async for event in run:
-                if isinstance(event, events.Result):
-                    cost = _cost(event.data.cost)
-                else:
-                    trace.add(event)
-            message = await run.result()
+            with telemetry.span("cominty.chat.stream", kind=kind, run_id=run_id,
+                                thread_ref=telemetry.ref(run_thread), message_ref=telemetry.ref(message_id)) as stream_span:
+                progress_spans = dropped_step_spans = 0
+                try:
+                    async for event in run:
+                        if isinstance(event, events.Result):
+                            cost = _cost(event.data.cost)
+                            for field in ("input_tokens", "cached_tokens", "output_tokens"):
+                                telemetry.attribute(stream_span, field, cost.get(field))
+                            telemetry.attribute(stream_span, "cost_total", cost.get("total"))
+                        elif progress_spans < 64:
+                            progress_spans += 1
+                            step_kind = "tool_call" if isinstance(event, (events.ToolCall, events.UnknownEvent)) else (
+                                "llm_step" if isinstance(event, events.LlmStep) else "unknown")
+                            with telemetry.span("cominty.progress.step", step_kind=step_kind) as step_span:
+                                if step_kind == "tool_call":
+                                    data = event.data.model_dump() if isinstance(event, events.ToolCall) else (event.data or {})
+                                    telemetry.attribute(step_span, "tool_name", data.get("name"))
+                                trace.add(event)
+                        else:
+                            dropped_step_spans += 1
+                            trace.add(event)
+                    message = await run.result()
+                    message_status = (message.status.value if isinstance(message.status, MessageStatus)
+                                      else str(message.status))
+                    telemetry.attribute(stream_span, "outcome", message_status)
+                    if message_status != MessageStatus.success.value:
+                        stream_span.set_status(telemetry.Status(telemetry.StatusCode.ERROR))
+                finally:
+                    telemetry.attribute(stream_span, "dropped_step_spans", dropped_step_spans)
     except BaseException as exc:
         # Only an HTTP error answer, or parameters refused before sending, confirm that no run exists ("failed").
         # Anything else may leave a run going on Cominty's side ("interrupted"). Never retried here, since a retry

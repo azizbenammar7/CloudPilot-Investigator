@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from app import reviewer_session, store  # noqa: E402
+from app import reviewer_session, store, telemetry  # noqa: E402
 
 
 def load_private_env(path: Path, allow_expired: bool = False):
@@ -71,6 +71,7 @@ def main() -> int:
             create(args.directory, args.hours)
         else:
             load_private_env(args.env_file, allow_expired=args.command == "close")
+            telemetry.configure_from_env()
             if args.command == "grant":
                 grant = store.issue_run_grant(args.kind, os.environ["CLOUDPILOT_REVIEWER_ID"], args.minutes)
                 print(f"One-use {grant['kind']} grant issued; expires {grant['expires_at']}")

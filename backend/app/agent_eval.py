@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from . import reviewer_session, safety_eval, store
+from . import reviewer_session, safety_eval, store, telemetry
 from .mcp_server import build_server
 
 DATASET = Path(__file__).resolve().parents[1] / "evaluation" / "incidents.json"
@@ -194,6 +194,8 @@ def _tool(server, name: str, **arguments) -> dict | list:
     raise ToolCallError(f"in-process MCP tool {name} returned no JSON result")
 
 
+@telemetry.observed("evaluation.case", lambda result: {"decision": result.get("observed_decision"),
+                    "outcome": "success" if result["status"] == "pass" else "failed"})
 def _case(item: dict) -> dict:
     start = time.perf_counter()
     failures: list[str] = []
