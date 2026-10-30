@@ -48,4 +48,5 @@ ngrok.yml
 build/
 coverage/
 artifacts/agent-eval/
+artifacts/rag-eval/
 *.egg-info/

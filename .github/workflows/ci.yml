@@ -16,6 +16,8 @@ jobs:
         run: python scripts/evaluate_safety.py --minimum-pass-rate 100
       - name: Run incident evaluation lab (offline)
         run: python scripts/evaluate_agent.py --output-dir "$RUNNER_TEMP/agent-eval"
+      - name: Run retrieval benchmark and verify its checked-in report (offline)
+        run: python scripts/evaluate_rag.py --check --output-dir "$RUNNER_TEMP/rag-eval"
       - name: Verify checked-in evaluation report
         run: git diff --exit-code -- frontend/src/evaluation-report.json docs/SAFETY_EVALUATION_RESULTS.md
       - name: Check installed Python dependencies
