@@ -55,7 +55,7 @@ async def reviewer_headers(request, call_next):
             telemetry.attribute(current, "http_status_code", response.status_code)
             telemetry.attribute(current, "http_status_class", f"{response.status_code // 100}xx")
             if response.status_code >= 500:
-                current.set_status(telemetry.Status(telemetry.StatusCode.ERROR))
+                telemetry.mark_error(current)
             return response
     return await _reviewer_headers(request, call_next)
 
@@ -391,7 +391,7 @@ async def _run_agent(thread_id: str | None):
                                       else str(message.status))
                     telemetry.attribute(stream_span, "outcome", message_status)
                     if message_status != MessageStatus.success.value:
-                        stream_span.set_status(telemetry.Status(telemetry.StatusCode.ERROR))
+                        telemetry.mark_error(stream_span)
                 finally:
                     telemetry.attribute(stream_span, "dropped_step_spans", dropped_step_spans)
     except BaseException as exc:

@@ -56,6 +56,21 @@ def test_exporter_scrubs_secrets_events_and_bounds_memory(captured):
     assert len(bounded.snapshot()) == 2
 
 
+def test_untrusted_span_names_are_replaced_at_creation_and_export(captured):
+    sentinel = "FAKE-SECRET-IN-SPAN-NAME"
+    with telemetry.span(sentinel, run_id=3):
+        pass
+    # A caller using the private provider directly still crosses the export guard.
+    with telemetry._provider.get_tracer("test").start_as_current_span(sentinel):
+        pass
+    spans = captured.snapshot()
+    assert [item["name"] for item in spans] == ["span.unknown", "span.unknown"]
+    assert sentinel not in json.dumps(spans)
+    assert spans[0]["attributes"]["run_id"] == 3
+    assert all(set(item) == {"name", "trace_id", "span_id", "parent_span_id",
+                             "duration_ms", "status", "attributes"} for item in spans)
+
+
 def test_eval_decisions_and_sqlite_state_unchanged_with_tracing(captured):
     fixtures = {item["setup"]: item for item in agent_eval.load_fixtures()}
     for setup, expected in (("supported_timeout", "supported"),
@@ -178,3 +193,51 @@ def test_export_failure_cannot_change_policy_or_state(captured, tmp_path, monkey
     assert store.get_action_assessment("INC-1042", "v2.4.0")["status"] == "supported"
     assert store.propose_rollback("INC-1042", "v2.4.0", "offline test")["status"] == "pending"
     assert store.get_service() == before
+
+
+def test_status_failure_cannot_change_policy_or_state(captured, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH", str(tmp_path / "db.sqlite"))
+    store.initialize()
+    before = store.get_service().copy()
+
+    def broken_status(*_args):
+        raise RuntimeError("fake SDK status failure")
+
+    monkeypatch.setattr(telemetry, "Status", broken_status)
+    assert store.get_action_assessment("INC-1042", "v2.4.0")["status"] == "supported"
+    assert store.propose_rollback("INC-1042", "v2.4.0", "offline test")["status"] == "pending"
+    assert store.get_service() == before
+    with pytest.raises(ValueError, match="application failure"):
+        with telemetry.span("policy.assess"):
+            raise ValueError("application failure")
+
+
+def test_current_span_failure_cannot_change_mocked_run(captured, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLOUDPILOT_DB_PATH", str(tmp_path / "db.sqlite"))
+    monkeypatch.setenv("CLOUDPILOT_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("COMINTY_API_KEY", "fake-cominty-key")
+    monkeypatch.setenv("COMINTY_USER_ID", "user_31HPTBuBvX20xlQNAbvxjOxPbKB")
+    monkeypatch.setenv("COMINTY_AGENT_ID", "fake-agent-id")
+
+    def broken_current_span():
+        raise RuntimeError("fake current-span failure")
+
+    monkeypatch.setattr(telemetry.trace, "get_current_span", broken_current_span)
+    with TestClient(api.app) as client:
+        install_fake(monkeypatch, FakeRun([result_event()], message(MessageStatus.success, "mock result")))
+        assert client.post("/api/investigations", headers=TOKEN).status_code == 200
+        assert store.latest_agent_run()["status"] == "success"
+
+
+def test_failed_telemetry_initialization_does_not_block_startup(monkeypatch):
+    telemetry.disable_for_tests()
+    monkeypatch.setenv("CLOUDPILOT_OTEL_ENABLED", "1")
+
+    def broken_provider(**_kwargs):
+        raise RuntimeError("fake SDK setup failure")
+
+    monkeypatch.setattr(telemetry, "TracerProvider", broken_provider)
+    assert telemetry.configure_from_env() is None
+    assert telemetry._provider is None
+    with telemetry.span("policy.assess"):
+        pass

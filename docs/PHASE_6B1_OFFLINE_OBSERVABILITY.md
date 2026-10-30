@@ -29,6 +29,8 @@ The FastAPI middleware creates a span only for investigation routes. The owner g
 
 All durations come from OpenTelemetry span start/end timestamps and are reported in milliseconds. `OK` means the local operation completed. `ERROR` means an exception, HTTP 5xx, SDK terminal failure, or MCP protocol error. A policy refusal can be a successful tool response with `outcome=error`; it is **not** evidence of transport failure. The spans do not contain exception messages or stack traces.
 
+Production span names are fixed constants in `telemetry._SPAN_NAMES`. Unknown names are replaced with `span.unknown` when a span starts and again when it is exported, including spans created directly through the local provider. Names are never assembled from incident, tool, SDK, or user content.
+
 ## Correlation and hosted execution gap
 
 `agent_runs.id` is the local reserved `run_id`; it also appears on the grant-consumption and tool-call audit rows where the existing SQLite association can establish it. The exporter uses a random per-process HMAC key to turn incident, session, thread, message, and proposal IDs into 24-character references. These references can join spans within one process lifetime. They change after restart and cannot join independent processes without a separately approved private key-sharing design. The local numeric audit row ID and run ID remain available for private SQLite lookup. No raw session, thread, message, or proposal identifier is exported.
@@ -39,11 +41,11 @@ CloudPilot sees the local `chat.start`/`chat.send` await, stream receipt, termin
 
 ## Privacy and measurement
 
-Only keys in the explicit enum, nonnegative integer, keyed-reference, and decimal-cost allowlists can be set. The exporter applies the same allowlist again before retaining a projection. It drops all span events, arbitrary resource fields, exception descriptions, and unknown attributes. Prompts, responses, tool arguments, logs, database contents/paths, OAuth material, API keys, cookies, and credentials are never supplied to telemetry. Tests inject fake secrets into model content, exceptions, attributes, events, and configuration, then scan serialized spans for leakage.
+Only keys in the explicit enum, nonnegative integer, keyed-reference, and decimal-cost allowlists can be set. The exporter applies the same allowlist again before retaining a projection. It drops all span events, arbitrary resource fields, exception descriptions, and unknown attributes. Prompts, responses, tool arguments, logs, database contents/paths, OAuth material, API keys, cookies, and credentials are never supplied to telemetry. Tests inject fake secrets into model content, span names, exceptions, attributes, events, and configuration, then scan serialized spans for leakage.
 
 Token counts and exact `cost_total` strings appear only if the SDK emits a result cost object. If absent, their value is **unknown** and the fields are omitted. The SDK does not establish a currency; this phase reports none. One-use grants bound message count, not price. Local span durations are neither hosted latency breakdowns nor a billable-cost estimate. High-cardinality references are trace attributes only; no metrics are emitted.
 
-The exporter is synchronous and in-memory, so it adds per-span work without disk or network I/O. The ring buffer bounds retained memory; the 64-step cap bounds progress-span creation per run. Export errors are swallowed inside the exporter and cannot authorize, retry, or alter a policy action. No retry is made to complete an interrupted SDK trace. On process exit, the local buffer disappears. This is suitable for offline inspection, not durable monitoring.
+The exporter is synchronous and in-memory, so it adds per-span work without disk or network I/O. The ring buffer bounds retained memory; the 64-step cap bounds progress-span creation per run. Export, status-update, and startup initialization errors are contained and cannot authorize, retry, or alter a policy action. No retry is made to complete an interrupted SDK trace. On process exit, the local buffer disappears. This is suitable for offline inspection, not durable monitoring.
 
 On this development machine with Python 3.13, a 3,000-iteration empty-span microbenchmark (median of five runs) measured 1.08 µs per disabled span and 28.46 µs per enabled span, a 27.38 µs difference. The exporter retained 256 spans. This is local instrumentation overhead only; it does not predict real request or hosted-agent latency.
 

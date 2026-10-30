@@ -146,7 +146,7 @@ class StrictMCPServer(MCPServer):
             result = await super().call_tool(name, arguments, context)
             telemetry.attribute(current, "outcome", "error" if result.is_error else "ok")
             if result.is_error:
-                current.set_status(telemetry.Status(telemetry.StatusCode.ERROR))
+                telemetry.mark_error(current)
             return result
 
 

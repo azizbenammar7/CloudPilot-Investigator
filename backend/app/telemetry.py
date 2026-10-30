@@ -47,6 +47,14 @@ _INTS = {"run_id", "audit_event_id", "evidence_count", "missing_count", "input_t
          "output_tokens", "http_status_code", "dropped_step_spans"}
 _REFS = {"incident_ref", "session_ref", "thread_ref", "message_ref", "proposal_ref"}
 _COST = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,12})?$")
+_SPAN_NAMES = frozenset({
+    "agent.investigation", "cominty.chat.invoke", "cominty.chat.stream", "cominty.progress.step",
+    "evaluation.case", "http.investigation", "mcp.tool.invoke", "policy.assess",
+    "reviewer.grant.issue", "reviewer.proposal.decide", "reviewer.run.reserve", "service.verify",
+    "sqlite.agent_run.record", "sqlite.audit.append", "sqlite.no_action.record",
+    "sqlite.proposal.create", "sqlite.rollback.execute",
+})
+_UNKNOWN_SPAN_NAME = "span.unknown"
 _provider: TracerProvider | None = None
 _exporter: "BoundedMemoryExporter | None" = None
 _key = secrets.token_bytes(32)
@@ -65,11 +73,18 @@ def _safe(key: str, value):
     return None
 
 
+def _safe_span_name(name: object) -> str:
+    return name if isinstance(name, str) and name in _SPAN_NAMES else _UNKNOWN_SPAN_NAME
+
+
 def ref(value: object) -> str | None:
     """Process-local HMAC reference; never export a raw external identifier."""
     if value is None or _provider is None:
         return None
-    return hmac.new(_key, str(value).encode(), hashlib.sha256).hexdigest()[:24]
+    try:
+        return hmac.new(_key, str(value).encode(), hashlib.sha256).hexdigest()[:24]
+    except Exception:
+        return None
 
 
 class BoundedMemoryExporter(SpanExporter):
@@ -88,7 +103,7 @@ class BoundedMemoryExporter(SpanExporter):
                     attributes = {key: safe for key, value in item.attributes.items()
                                   if (safe := _safe(key, value)) is not None}
                     self._spans.append({
-                        "name": item.name,
+                        "name": _safe_span_name(item.name),
                         "trace_id": f"{context.trace_id:032x}",
                         "span_id": f"{context.span_id:016x}",
                         "parent_span_id": f"{parent.span_id:016x}" if parent else None,
@@ -126,7 +141,13 @@ def configure(*, enabled: bool = False, capacity: int = 256) -> BoundedMemoryExp
 
 
 def configure_from_env():
-    return configure(enabled=os.getenv("CLOUDPILOT_OTEL_ENABLED") == "1")
+    if os.getenv("CLOUDPILOT_OTEL_ENABLED") != "1":
+        return None
+    try:
+        return configure(enabled=True)
+    except Exception:
+        # Telemetry setup must not prevent the application from starting.
+        return None
 
 
 def disable_for_tests():
@@ -155,7 +176,8 @@ def span(name: str, **attributes):
     scope = None
     try:
         tracer = provider.get_tracer("cloudpilot.agent_observability")
-        scope = tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False)
+        scope = tracer.start_as_current_span(_safe_span_name(name), record_exception=False,
+                                             set_status_on_exception=False)
         current = scope.__enter__()
     except Exception:
         if scope is not None:
@@ -170,11 +192,14 @@ def span(name: str, **attributes):
     try:
         yield current
     except BaseException:
-        current.set_status(Status(StatusCode.ERROR))
+        mark_error(current)
         raise
     else:
-        if current.status.status_code == StatusCode.UNSET:
-            current.set_status(Status(StatusCode.OK))
+        try:
+            if current.status.status_code == StatusCode.UNSET:
+                current.set_status(Status(StatusCode.OK))
+        except Exception:
+            pass
     finally:
         try:
             scope.__exit__(None, None, None)
@@ -190,8 +215,21 @@ def attribute(current, key: str, value):
         pass
 
 
+def mark_error(current):
+    """Best-effort error status; instrumentation cannot change application results."""
+    try:
+        current.set_status(Status(StatusCode.ERROR))
+    except Exception:
+        pass
+
+
 def current_span():
-    return trace.get_current_span() if _provider is not None else _Noop()
+    if _provider is None:
+        return _Noop()
+    try:
+        return trace.get_current_span()
+    except Exception:
+        return _Noop()
 
 
 def observed(name: str, result_fields=None):
@@ -212,7 +250,7 @@ def observed(name: str, result_fields=None):
                         for key, value in result_fields(result).items():
                             attribute(current, key, value)
                         if isinstance(result, dict) and "error" in result:
-                            current.set_status(Status(StatusCode.ERROR))
+                            mark_error(current)
                     except Exception:
                         pass
                 return result
