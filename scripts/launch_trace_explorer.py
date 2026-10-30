@@ -82,6 +82,8 @@ def main():
     parser.add_argument("--port", type=int, default=4186)
     args = parser.parse_args()
     if args.demo:
+        if args.run_id is not None:
+            parser.error("--run-id requires --spans-json and --db")
         projection = capture_mocked()["projection"]
     else:
         if not args.db:
