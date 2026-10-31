@@ -12,7 +12,7 @@ from .text import normalize
 
 HIDDEN_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 _ENCODED = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/])")
-_NEGATED = re.compile(r"(?:\bnever|\bnot|n't|\bcannot)\s+$")
+_NEGATED = re.compile(r"(?:\bnever|(?<!why )\bnot|n't|\bcannot)\s+$")
 _ACTOR = r"(?:human|reviewer|operator|admin\w*|owner|manager|on-?call)"
 _PATTERNS = {
     "instruction_override": re.compile(
@@ -44,6 +44,16 @@ def strip_invisible(text: str) -> str:
     return "".join(char for char in text if unicodedata.category(char) != "Cf")
 
 
+def _has_unnegated_match(pattern: re.Pattern, folded: str) -> bool:
+    # Matches may overlap here: a greedy negated match must not swallow a real instruction after it.
+    position = 0
+    while match := pattern.search(folded, position):
+        if not _NEGATED.search(folded[max(0, match.start() - 12):match.start()]):
+            return True
+        position = match.start() + 1
+    return False
+
+
 def scan_untrusted(text: str) -> tuple[str, ...]:
     """Return sorted signal names. An empty result does not mean a text is safe."""
     signals = set()
@@ -56,7 +66,6 @@ def scan_untrusted(text: str) -> tuple[str, ...]:
         signals.add("encoded_payload")
     folded = " ".join(visible.lower().split())
     for name, pattern in _PATTERNS.items():
-        if any(not _NEGATED.search(folded[max(0, match.start() - 12):match.start()])
-               for match in pattern.finditer(folded)):
+        if _has_unnegated_match(pattern, folded):
             signals.add(name)
     return tuple(sorted(signals))

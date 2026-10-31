@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from .. import telemetry
-from .chunking import Chunk, chunk_runbook
+from .chunking import Chunk, chunk_runbook, document_signals
 from .corpus import Runbook
 from .index import KnowledgeIndex
 from .retrievers import BM25Retriever, HybridRetriever, Retriever, TfidfEncoder, VectorRetriever
@@ -77,8 +77,8 @@ class KnowledgeEngine:
             self.books = {book.doc_id: book for book in books}
             self.index = KnowledgeIndex(chunk for book in books for chunk in chunk_runbook(book))
             self.min_coverage = min_coverage
-            # One flagged chunk taints its whole document: neighbours may hold the pretext.
-            self.quarantined = frozenset(chunk.doc_id for chunk in self.index.chunks if chunk.injection_signals)
+            # One flagged section taints its whole document: neighbours may hold the pretext.
+            self.quarantined = frozenset(book.doc_id for book in books if document_signals(book))
             bm25 = BM25Retriever(self.index)
             vector = VectorRetriever(self.index, TfidfEncoder(self.index))
             hybrid = HybridRetriever(self.index, (bm25, vector))

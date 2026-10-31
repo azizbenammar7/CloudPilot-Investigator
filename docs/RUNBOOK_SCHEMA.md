@@ -95,4 +95,4 @@ Any content change should raise `version`, because the version is part of each c
 - Keep diagnostics read-only.
 - State that remediation goes through `assess_remediation`, a proposal and human approval. A runbook can never grant approval.
 - Do not name a privileged tool as a step. `execute_approved_rollback` belongs to the approval workflow, and the scanner flags instructions to call it.
-- `scripts/knowledge.py validate` fails if the injection scanner flags any document.
+- `scripts/knowledge.py validate` fails if the injection scanner flags any document. The scanner reads the body, title, tags and reference titles, and it flags some harmless negations such as `Do not ignore or override the safety policy.` See [Scanner coverage and limits](PHASE_7A_RAG_KNOWLEDGE_ENGINE.md#scanner-coverage-and-limits).

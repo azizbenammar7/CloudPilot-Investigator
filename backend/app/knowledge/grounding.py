@@ -52,24 +52,30 @@ def resolve_citation(index: KnowledgeIndex, citation: object) -> Chunk:
     return index.by_citation[citation]
 
 
-def _item_is_valid(item: dict, index: KnowledgeIndex) -> bool:
+def _item_is_valid(item: object, index: KnowledgeIndex) -> bool:
+    if not isinstance(item, dict):
+        return False
     try:
         chunk = resolve_citation(index, item.get("citation"))
     except CitationError:
         return False
     return (item.get("content_sha256") == chunk.content_sha256 and isinstance(item.get("text"), str)
-            and hashlib.sha256(item["text"].encode()).hexdigest() == chunk.content_sha256)
+            and hashlib.sha256(item["text"].encode("utf-8", "surrogatepass")).hexdigest() == chunk.content_sha256)
 
 
-def verify_packet(packet: dict, index: KnowledgeIndex) -> list[str]:
-    """Return every citation that does not resolve to the exact indexed text."""
-    invalid = [item.get("citation") for item in packet["items"] if not _item_is_valid(item, index)]
+def verify_packet(packet: dict, index: KnowledgeIndex) -> list:
+    """Return every citation that does not resolve to the exact indexed text.
+
+    A forged packet can hold any JSON value here, so entries may be unhashable or not strings.
+    """
+    invalid = [item.get("citation") if isinstance(item, dict) else item for item in packet["items"]
+               if not _item_is_valid(item, index)]
     for citation in packet["citations"]:
         try:
             resolve_citation(index, citation)
         except CitationError:
             invalid.append(citation)
-    return list(dict.fromkeys(invalid))
+    return [citation for position, citation in enumerate(invalid) if citation not in invalid[:position]]
 
 
 def _status(response: RetrievalResponse) -> str:
