@@ -1,0 +1,12 @@
+{
+  "frozen_at": "2026-11-01T16:08:13Z",
+  "independent_human_labels": false,
+  "label_source": "ai-generated",
+  "labelers": [
+    "claude-code-opus-5-5-ai-generated"
+  ],
+  "labels_blind_to_author_intent": false,
+  "labels_sha256": "a577803c4864cc90e070471e201e21bba3937d9af59daa441058d3fe0488fd70",
+  "query_set_sha256": "27279db53f2bd4e624d41ca7cf6b97daa2d491cb2c265f0ff22d284ce5821bb5",
+  "rows": 30
+}
