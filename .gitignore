@@ -49,4 +49,8 @@ build/
 coverage/
 artifacts/agent-eval/
 artifacts/rag-eval/
+
+# External evaluation data: raw files stay local, only the checksum manifest is committed
+backend/evaluation/external/*
+!backend/evaluation/external/manifest.json
 *.egg-info/

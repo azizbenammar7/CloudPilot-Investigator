@@ -1,5 +1,7 @@
 # Phase 7A.1 external dataset research
 
+> **Correction, 2026-11-01:** this report originally gave the sample as 30,276,226 bytes. The correct total for the reviewed files is **30,276,098**. The sum had wrongly included a 128-byte FinOps file. Figures below are corrected, and the [Stage 1 report](PHASE_7A1_STAGE1_REPORT.md) explains the error. RAGBench's `techqa` train file also holds 596 distinct questions, and FinOps scenarios do contain `ground_truth.yaml`, which the dataset card does not list.
+
 **Status: research and design only, stopped for your review.** No dataset was saved, nothing was installed, and no retrieval code, labels or evaluations changed.
 
 **Main finding: none of the five sources contains relevance labels for CloudPilot's runbooks.** External data can replace Claude-written documents, many questions and many negatives. It cannot replace relevance labelling on our own corpus. That still needs AI labels marked as provisional, or human labels.
@@ -158,14 +160,14 @@ These answer different questions, and evidence must not cross between them. **A 
 | 2–5 ITBench cases | **Feasible as a text subset** | 3 cases cost 7.6 MB without telemetry, or 1.84 GB with it |
 | Real questions with usable relevance labels | **Partly** | Real questions are cheap. Real human relevance labels need the full TechQA archive |
 
-### Stage 1 sample: 30.3 MB, needs your approval
+### Stage 1 sample: 30.3 MB
 
 | Item | Source and revision | Files | Bytes |
 | --- | --- | --- | --- |
 | Kubernetes documents | `kubernetes/website` at `f4ec4968` | The 15 listed below | 228,184 |
-| ITBench incidents | `ITBench-Lite` at `d0916b08` | `Scenario-105`, `-35`, `-15`: `alerts/`, `k8s_events_raw.tsv`, `ground_truth.yaml` | 7,552,720 |
+| ITBench incidents | `ITBench-Lite` at `d0916b08` | `Scenario-105`, `-35`, `-15`: `alerts/`, `k8s_events_raw.tsv`, `ground_truth.yaml` | 7,552,592 |
 | Real questions | `ragbench` at `97808f3e` | `techqa/train-00000-of-00001.parquet` | 22,495,322 |
-| **Total** | | | **30,276,226** |
+| **Total** | | | **30,276,098** |
 
 The three ITBench cases were chosen by a rule: the three smallest by size. Fault type played no part.
 
