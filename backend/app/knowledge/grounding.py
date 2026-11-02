@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import copy
 from dataclasses import dataclass
 
 from .chunking import Chunk
@@ -150,6 +151,9 @@ class GroundingVerdict:
     errors: tuple[str, ...]
     schema_valid: bool
     authentic: bool
+    # A private copy rebuilt from the trusted response, present only when usable. Consumers read this, never the
+    # caller's object, so the packet cannot change between the check and the read.
+    packet: dict | None = None
 
     @property
     def usable(self) -> bool:
@@ -204,7 +208,8 @@ def _check_item(item: object, engine, add) -> Chunk | None:
 
 def _check_strategy(packet: dict, engine, add) -> str | None:
     """Returns the strategy that executed, or None when it cannot be established."""
-    strategy, fallback, status = packet["strategy"], packet["fallback"], packet["status"]
+    strategy, fallback = packet["strategy"], packet["fallback"]
+    status = packet["status"] if type(packet["status"]) is str else ""
     if fallback is not None:
         valid = (type(fallback) is dict and set(fallback) == _FALLBACK_KEYS
                  and type(fallback["requested_strategy"]) is str and type(fallback["reason"]) is str
@@ -223,7 +228,7 @@ def _check_strategy(packet: dict, engine, add) -> str | None:
         return strategy
     # A rejected request echoes the caller's strategy text, so only a short, inert identifier is tolerated there.
     echoed = (status in _REJECTED_STATUSES and type(strategy) is str
-              and (strategy == "" or _ECHOED_STRATEGY.fullmatch(strategy) is not None))
+              and (strategy in engine.unavailable or strategy == "" or _ECHOED_STRATEGY.fullmatch(strategy) is not None))
     if not echoed:
         add("strategy")
     return None
@@ -246,9 +251,10 @@ def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
             add("schema_version" if field == "schema" else field)
     if packet["authorizes_action"] is not False:
         add("authorizes_action")
-    items, citations, status = packet["items"], packet["citations"], packet["status"]
+    items, citations = packet["items"], packet["citations"]
+    status = packet["status"] if type(packet["status"]) is str else ""
     for name, value in (("items", items), ("citations", citations), ("conflicts", packet["conflicts"])):
-        if not type(value) is list:
+        if type(value) is not list:
             add(f"{name}_container")
     if not (type(items) is list and type(citations) is list and type(packet["conflicts"]) is list):
         return
@@ -275,7 +281,7 @@ def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
                  for doc_id in retrieved for other in engine.books[doc_id].conflicts_with]
     if len(valid) == len(items) and not _same(packet["conflicts"], conflicts):
         add("conflicts")
-    if type(status) is not str or status not in _GUIDANCE:
+    if status not in _GUIDANCE:
         add("status")
     else:
         expected = ("conflicting_guidance" if conflicts else "reference_found") if items else None
@@ -312,15 +318,21 @@ def validate_packet(packet: object, engine, *, allow_superseded: bool = False) -
     return list(dict.fromkeys(found))
 
 
+def _rebuild(response: object, engine) -> dict | None:
+    try:
+        return grounding_packet(response, engine.index)
+    except Exception:
+        return None
+
+
 def authenticate_packet(packet: object, response: RetrievalResponse, engine, *, allow_superseded: bool = False) -> list[str]:
     """Schema validation plus an exact comparison with the packet rebuilt from the trusted retrieval response."""
     found = validate_packet(packet, engine, allow_superseded=allow_superseded)
-    try:
-        rebuilt = grounding_packet(response, engine.index)
-        if not _same(packet, rebuilt):
-            found.append("packet_not_authentic")
-    except Exception:
+    rebuilt = _rebuild(response, engine)
+    if rebuilt is None:
         found.append("response_invalid")
+    elif not _same(packet, rebuilt):
+        found.append("packet_not_authentic")
     return found
 
 
@@ -333,5 +345,8 @@ def accept_grounding_packet(packet: object, engine, *, trusted_response: Retriev
     schema = validate_packet(packet, engine, allow_superseded=allow_superseded)
     if trusted_response is None:
         return GroundingVerdict((*schema, "authenticity_unverified"), not schema, False)
-    full = authenticate_packet(packet, trusted_response, engine, allow_superseded=allow_superseded)
-    return GroundingVerdict(tuple(full), not schema, not full)
+    rebuilt = _rebuild(trusted_response, engine)
+    if rebuilt is None:
+        return GroundingVerdict((*schema, "response_invalid"), not schema, False)
+    errors = (*schema, *(() if _same(packet, rebuilt) else ("packet_not_authentic",)))
+    return GroundingVerdict(errors, not schema, not errors, None if errors else copy.deepcopy(rebuilt))

@@ -588,7 +588,7 @@ def consume_like_phase_7b(packet, engine, response):
     verdict = accept_grounding_packet(packet, engine, trusted_response=response)
     if not verdict.usable:
         return None
-    return [item["text"] for item in packet["items"]]
+    return [item["text"] for item in verdict.packet["items"]]
 
 
 def test_contract_fixture_reads_data_only_after_validation(engine):
@@ -626,3 +626,37 @@ def test_container_subclasses_with_shifting_reads_are_rejected(engine):
         forged[field] = type("Sub", (list,), {})(forged[field])
         assert errors(forged, engine), field
     assert not accept_grounding_packet(Shifting(packet), engine, trusted_response=response).usable
+
+
+def test_the_verdict_hands_over_a_trusted_snapshot_not_the_callers_object(engine):
+    """Mutating the checked packet after acceptance must not change what the consumer reads."""
+    response, packet = make(engine)
+    verdict = accept_grounding_packet(packet, engine, trusted_response=response)
+    assert verdict.usable and verdict.packet == grounding_packet(response, engine.index)
+    packet["authorizes_action"] = True
+    packet["items"][0]["text"] = INJECTION
+    assert verdict.packet["authorizes_action"] is False and verdict.packet["items"][0]["text"] != INJECTION
+    assert verdict.packet is not accept_grounding_packet(copy.deepcopy(verdict.packet), engine, trusted_response=response).packet
+
+
+def test_an_unusable_verdict_carries_no_packet_data(engine):
+    response, packet = make(engine)
+    assert accept_grounding_packet(packet, engine).packet is None
+    packet["trust"] = "trusted"
+    assert accept_grounding_packet(packet, engine, trusted_response=response).packet is None
+
+
+def test_a_genuine_rejection_naming_an_unavailable_strategy_with_odd_characters_validates():
+    engine = KnowledgeEngine(load_corpus(), unavailable={"bge-small-v1.5": "runtime_missing"})
+    response = engine.retrieve("", strategy="bge-small-v1.5")
+    packet = copy.deepcopy(grounding_packet(response, engine.index))
+    assert packet["status"] == "invalid_request"
+    assert validate_packet(packet, engine) == []
+
+
+@pytest.mark.parametrize("status", [[], {}, ["x"], 7, None])
+def test_an_unhashable_status_still_reports_every_other_forgery(engine, status):
+    _, packet = make(engine)
+    packet["status"], packet["strategy"], packet["withheld_documents"] = status, INJECTION, ["RB-DNS-RESOLVE-001"]
+    result = errors(packet, engine)
+    assert {"status", "strategy", "withheld_documents"} <= set(result) and "validator_failure" not in result
