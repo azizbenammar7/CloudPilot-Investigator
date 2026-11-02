@@ -1,6 +1,6 @@
 # Automated RAG dataset process (proposed)
 
-This is a proposal for building a larger evaluation dataset with little manual work. **Nothing here has been built or run.** It replaces the human-written holdout proposed in [Milestone 1](PHASE_7A1_MILESTONE_1.md), following the owner's decision of 2026-11-01.
+This is a proposal for building a larger evaluation dataset with little manual work. **The first run is recorded in the [evaluation set report](PHASE_7A2_EVALUATION_SET.md).** It replaces the human-written holdout proposed in [Milestone 1](PHASE_7A1_MILESTONE_1.md), following the owner's decision of 2026-11-01.
 
 **True isolation cannot be enforced in this Claude Code environment.** Any dataset from this process is a **provisional AI-labelled evaluation set**. It can show that one strategy looks better than another on synthetic questions. It cannot be reported as independent validation.
 
@@ -68,6 +68,8 @@ Give each pass a staged folder holding only the allowed files, and record a chec
 | --- | --- |
 | Passes agree | Accepted |
 | Differ only on primary versus supporting | Accepted, using the narrower primary set, and marked `role_disputed` |
+| Same primary set, different supporting documents | Accepted with the shared supporting set, and marked `supporting_disputed`. Added before the first run |
+| Both passes contradict the intended class | Dropped as `target_mismatch`, for example a near-domain negative both call answerable. Added before the first run |
 | Differ on answerability or documents | Marked `contested`. Left out of headline metrics and reported separately |
 
 No model decides a contested row. Report pass-to-pass consistency, and do not call it inter-annotator agreement.

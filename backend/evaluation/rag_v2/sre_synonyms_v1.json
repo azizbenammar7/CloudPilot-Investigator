@@ -1,0 +1,451 @@
+{
+  "version": "sre-synonyms-v1",
+  "status": "pending_owner_review",
+  "source_policy": "Drafted from development paraphrases only. Never from the sealed holdout. Each entry names the development rows that motivated it and the runbook categories where it applies.",
+  "entries": [
+    {
+      "id": "S01",
+      "phrase": "RAM",
+      "expansions": [
+        "memory"
+      ],
+      "categories": [
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0102",
+        "para-03"
+      ],
+      "rationale": "Everyday word for memory."
+    },
+    {
+      "id": "S02",
+      "phrase": "sawtooth",
+      "expansions": [
+        "leak",
+        "growth"
+      ],
+      "categories": [
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0102"
+      ],
+      "rationale": "The usage shape of a leak followed by a restart."
+    },
+    {
+      "id": "S03",
+      "phrase": "box",
+      "expansions": [
+        "node"
+      ],
+      "categories": [
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0182"
+      ],
+      "rationale": "Informal word for the host a pod runs on."
+    },
+    {
+      "id": "S04",
+      "phrase": "schedule",
+      "expansions": [
+        "allocatable"
+      ],
+      "categories": [
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0182"
+      ],
+      "rationale": "Failed scheduling is reported against allocatable memory."
+    },
+    {
+      "id": "S05",
+      "phrase": "process",
+      "expansions": [
+        "container"
+      ],
+      "categories": [
+        "memory-pressure"
+      ],
+      "evidence": [
+        "para-03"
+      ],
+      "rationale": "The killed unit, as the OOM runbook names it."
+    },
+    {
+      "id": "S06",
+      "phrase": "hostname",
+      "expansions": [
+        "dns",
+        "resolution"
+      ],
+      "categories": [
+        "dns"
+      ],
+      "evidence": [
+        "q-0035",
+        "para-09"
+      ],
+      "rationale": "A hostname failing is a resolution failure."
+    },
+    {
+      "id": "S07",
+      "phrase": "lapse",
+      "expansions": [
+        "expiry"
+      ],
+      "categories": [
+        "tls-certificate"
+      ],
+      "evidence": [
+        "para-10",
+        "para-20"
+      ],
+      "rationale": "A lapsed certificate has expired."
+    },
+    {
+      "id": "S08",
+      "phrase": "out of date",
+      "expansions": [
+        "expiry"
+      ],
+      "categories": [
+        "tls-certificate"
+      ],
+      "evidence": [
+        "q-0177"
+      ],
+      "rationale": "Plain wording for an expired certificate."
+    },
+    {
+      "id": "S09",
+      "phrase": "https",
+      "expansions": [
+        "tls"
+      ],
+      "categories": [
+        "tls-certificate"
+      ],
+      "evidence": [
+        "para-10"
+      ],
+      "rationale": "HTTPS is the user-facing name for TLS."
+    },
+    {
+      "id": "S10",
+      "phrase": "vendor",
+      "expansions": [
+        "provider"
+      ],
+      "categories": [
+        "external-dependency"
+      ],
+      "evidence": [
+        "q-0089",
+        "p-004",
+        "para-13"
+      ],
+      "rationale": "The corpus says provider."
+    },
+    {
+      "id": "S11",
+      "phrase": "too many requests",
+      "expansions": [
+        "429",
+        "throttling"
+      ],
+      "categories": [
+        "external-dependency"
+      ],
+      "evidence": [
+        "q-0089"
+      ],
+      "rationale": "The reason phrase of HTTP 429."
+    },
+    {
+      "id": "S12",
+      "phrase": "card",
+      "expansions": [
+        "payment"
+      ],
+      "categories": [
+        "external-dependency"
+      ],
+      "evidence": [
+        "p-013"
+      ],
+      "rationale": "Card charges go through the payment provider."
+    },
+    {
+      "id": "S13",
+      "phrase": "handle",
+      "expansions": [
+        "connection"
+      ],
+      "categories": [
+        "database-saturation"
+      ],
+      "evidence": [
+        "para-07"
+      ],
+      "rationale": "A database handle is a connection."
+    },
+    {
+      "id": "S14",
+      "phrase": "link",
+      "expansions": [
+        "connection"
+      ],
+      "categories": [
+        "database-saturation"
+      ],
+      "evidence": [
+        "p-022"
+      ],
+      "rationale": "Informal word for a pooled connection."
+    },
+    {
+      "id": "S15",
+      "phrase": "postgres",
+      "expansions": [
+        "database"
+      ],
+      "categories": [
+        "database-saturation"
+      ],
+      "evidence": [
+        "q-0147",
+        "p-022"
+      ],
+      "rationale": "The corpus names the role, not the product."
+    },
+    {
+      "id": "S16",
+      "phrase": "wait on each other",
+      "expansions": [
+        "deadlock",
+        "lock"
+      ],
+      "categories": [
+        "database-saturation"
+      ],
+      "evidence": [
+        "q-0147"
+      ],
+      "rationale": "The definition of a deadlock."
+    },
+    {
+      "id": "S17",
+      "phrase": "push",
+      "expansions": [
+        "deployment",
+        "release"
+      ],
+      "categories": [
+        "deployment-regression",
+        "timeout-regression"
+      ],
+      "evidence": [
+        "q-0144"
+      ],
+      "rationale": "A push is a release."
+    },
+    {
+      "id": "S18",
+      "phrase": "shipped",
+      "expansions": [
+        "deployment",
+        "release"
+      ],
+      "categories": [
+        "deployment-regression",
+        "timeout-regression"
+      ],
+      "evidence": [
+        "para-05"
+      ],
+      "rationale": "Shipping is releasing."
+    },
+    {
+      "id": "S19",
+      "phrase": "build",
+      "expansions": [
+        "release"
+      ],
+      "categories": [
+        "deployment-regression"
+      ],
+      "evidence": [
+        "p-005"
+      ],
+      "rationale": "A new build is a new release."
+    },
+    {
+      "id": "S20",
+      "phrase": "cutoff",
+      "expansions": [
+        "timeout",
+        "deadline"
+      ],
+      "categories": [
+        "timeout-regression"
+      ],
+      "evidence": [
+        "q-0144"
+      ],
+      "rationale": "A time cutoff is a timeout."
+    },
+    {
+      "id": "S21",
+      "phrase": "ramp",
+      "expansions": [
+        "flag",
+        "percentage"
+      ],
+      "categories": [
+        "deployment-regression"
+      ],
+      "evidence": [
+        "q-0055"
+      ],
+      "rationale": "Ramping a feature changes a flag percentage."
+    },
+    {
+      "id": "S22",
+      "phrase": "key",
+      "expansions": [
+        "secret"
+      ],
+      "categories": [
+        "deployment-regression"
+      ],
+      "evidence": [
+        "q-0081"
+      ],
+      "rationale": "A rotated key is a rotated secret."
+    },
+    {
+      "id": "S23",
+      "phrase": "auth",
+      "expansions": [
+        "credential",
+        "secret"
+      ],
+      "categories": [
+        "deployment-regression"
+      ],
+      "evidence": [
+        "q-0081"
+      ],
+      "rationale": "Authentication failures after rotation point at credentials."
+    },
+    {
+      "id": "S24",
+      "phrase": "roll back",
+      "expansions": [
+        "rollback"
+      ],
+      "categories": [
+        "deployment-regression",
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0126"
+      ],
+      "rationale": "The verb form of the corpus term."
+    },
+    {
+      "id": "S25",
+      "phrase": "orchestrator",
+      "expansions": [
+        "kubernetes",
+        "kubelet"
+      ],
+      "categories": [
+        "kubernetes-crashloop"
+      ],
+      "evidence": [
+        "p-014"
+      ],
+      "rationale": "The orchestrator here is Kubernetes."
+    },
+    {
+      "id": "S26",
+      "phrase": "health",
+      "expansions": [
+        "probe",
+        "liveness",
+        "readiness"
+      ],
+      "categories": [
+        "kubernetes-crashloop"
+      ],
+      "evidence": [
+        "para-02"
+      ],
+      "rationale": "Health checks are probes in Kubernetes."
+    },
+    {
+      "id": "S27",
+      "phrase": "talk",
+      "expansions": [
+        "connect",
+        "connection"
+      ],
+      "categories": [
+        "network"
+      ],
+      "evidence": [
+        "para-17"
+      ],
+      "rationale": "Services talking is a connection."
+    },
+    {
+      "id": "S28",
+      "phrase": "dropped",
+      "expansions": [
+        "packet",
+        "loss"
+      ],
+      "categories": [
+        "network"
+      ],
+      "evidence": [
+        "p-026"
+      ],
+      "rationale": "Dropped traffic is packet loss."
+    },
+    {
+      "id": "S29",
+      "phrase": "trust",
+      "expansions": [
+        "conflicting",
+        "evidence"
+      ],
+      "categories": [
+        "evidence-quality"
+      ],
+      "evidence": [
+        "q-0184"
+      ],
+      "rationale": "Choosing which signal to trust is the conflict procedure."
+    },
+    {
+      "id": "S30",
+      "phrase": "different",
+      "expansions": [
+        "conflicting"
+      ],
+      "categories": [
+        "evidence-quality"
+      ],
+      "evidence": [
+        "para-19"
+      ],
+      "rationale": "Signals that differ are conflicting signals."
+    }
+  ]
+}

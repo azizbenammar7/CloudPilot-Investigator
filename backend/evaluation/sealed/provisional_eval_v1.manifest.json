@@ -1,0 +1,121 @@
+{
+  "counts": {
+    "consistency": {
+      "answerability_agreement": 0.9792,
+      "answerability_kappa": 0.9619,
+      "not_inter_annotator_agreement": "Both passes are related models, so this measures consistency, not truth.",
+      "primary_exact_agreement": 0.9427,
+      "rows": 192
+    },
+    "dev": {
+      "chosen_by_answerability": {
+        "answerable": 33,
+        "not_answerable": 18,
+        "partial": 6
+      },
+      "chosen_by_class": {
+        "ambiguous": 7,
+        "contradictory": 6,
+        "multi_doc": 4,
+        "near_domain": 10,
+        "out_of_domain": 8,
+        "paraphrase": 14,
+        "symptom": 8
+      },
+      "chosen_by_status": {
+        "accepted": 47,
+        "role_disputed": 3,
+        "supporting_disputed": 7
+      },
+      "chosen_rows": 57,
+      "class_disputed": 3,
+      "resolved_by_status": {
+        "accepted": 151,
+        "contested": 5,
+        "role_disputed": 4,
+        "supporting_disputed": 21,
+        "target_mismatch": 11
+      },
+      "resolved_rows": 192
+    },
+    "holdout": {
+      "chosen_by_answerability": {
+        "answerable": 52,
+        "not_answerable": 37,
+        "partial": 11
+      },
+      "chosen_by_class": {
+        "ambiguous": 8,
+        "contradictory": 4,
+        "multi_doc": 8,
+        "near_domain": 30,
+        "out_of_domain": 12,
+        "paraphrase": 26,
+        "symptom": 12
+      },
+      "chosen_by_status": {
+        "accepted": 88,
+        "role_disputed": 1,
+        "supporting_disputed": 11
+      },
+      "chosen_rows": 100,
+      "class_disputed": 4,
+      "resolved_by_status": {
+        "accepted": 151,
+        "contested": 5,
+        "role_disputed": 4,
+        "supporting_disputed": 21,
+        "target_mismatch": 11
+      },
+      "resolved_rows": 192
+    },
+    "unused_by_target_and_status": {
+      "ambiguous/contested": 2,
+      "contradictory/contested": 1,
+      "multi_doc/target_mismatch": 6,
+      "near_domain/contested": 2,
+      "near_domain/target_mismatch": 5
+    }
+  },
+  "dataset": "cloudpilot-provisional-eval",
+  "dev_sha256": "7949150c819a7b2cfb328d944220dac21e2e3f4c96f624c4f946b1318255f6f3",
+  "evaluation_status": "provisional",
+  "frozen_at": "2026-11-01T18:10:34Z",
+  "independent_human_labels": false,
+  "isolation": "Convention only. Agents share one filesystem, and related models wrote the questions and labels.",
+  "label_source": "ai-generated",
+  "opened": false,
+  "pins": {
+    "adoption_rules_sha256": "99014f7ceb6bc07c194914e7a6336e8ef8d06a0c0529aeb557e3961850bd066a",
+    "corpus_fingerprint": "6f8d5cd6e47ac0921c820818ed936b85fcb4aabbb1362169b6b683ce1ff5678e",
+    "cross_domain_split_sha256": "1426fec6f2d6d17c252e443553547e671ca0fcf2722edb2d85c6163a17b15c65",
+    "external_manifest_sha256": "c8673fc381d7aa27348da7d0e6f5a7e63503aae0e4307a60d67f50046534b07e",
+    "guide_sha256": "6813a8003d9deeb1c4d876dadf59240b68cf8bdc7d1fe27b6438eb71ab2a230d",
+    "guide_version": 2,
+    "labelers": {
+      "stage_l1": "claude-code-l1-opus-ai-generated",
+      "stage_l2": "claude-code-l2-sonnet-ai-generated"
+    },
+    "labels_l1_sha256": "d0a2af38fdb94a9904a4d28fc13a5cb018c54aad75818457210fb3546ab58c4a",
+    "labels_l2_sha256": "b91db29d9d4aacd1a1225d31cd8fc7b5ff54dddb5995e8e620829c959752ce2f",
+    "models": {
+      "generator_g1": "claude-sonnet-5-5",
+      "generator_g2": "claude-sonnet-5-5",
+      "labeler_l1": "claude-opus-5-5",
+      "labeler_l2": "claude-sonnet-5-5"
+    },
+    "pilot_labels_sha256": "a577803c4864cc90e070471e201e21bba3937d9af59daa441058d3fe0488fd70",
+    "prompts_sha256": {
+      "g1.md": "43dd4e3e71ce934612282f05842b828de79cbe9e1f2b13cc3d13bd771f94b9e6",
+      "g2.md": "fcda9def8eb9a8f55f0c2f2f619462d3b4d7c542aebfca670a0852dcdd6faa31",
+      "l1.md": "97958f20f9271716483c660330920bffa4faa5fe0addb2ba467c9e2c927ed934",
+      "l2.md": "b6b0a9199c028d6e254e8bd2a393481dab174a3353b2f13b8e540e86a21dce64"
+    },
+    "regression_queries_sha256": "d2a2cc6c2dea2b4b552ae479ccb60c375c58856936c2981912c6c3481a4fe4ac",
+    "salt_sha256": "78b9c5e9ab33e29b295a3a657ab893c4cb6ef2c4bf36ea3249eecb32e5b97548",
+    "targets_sha256": "cb1a66621a9f8a68779a4955dea0595d646ade5950685262eb12ee7c8dce623c"
+  },
+  "query_source": "ai-generated",
+  "sealed_sha256": "bc6a7614cf81ad54c85e72d4e05ee7cdb6235e9f3de4187c18a0432e136a3b6a",
+  "version": "1.0.0"
+}

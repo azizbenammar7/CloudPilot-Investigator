@@ -53,4 +53,9 @@ artifacts/rag-eval/
 # External evaluation data: raw files stay local, only the checksum manifest is committed
 backend/evaluation/external/*
 !backend/evaluation/external/manifest.json
+
+# Local neural evaluation: pinned model files, cached vectors and their separate environment
+.venv-embed/
+backend/evaluation/models/
+backend/evaluation/vector_cache/
 *.egg-info/

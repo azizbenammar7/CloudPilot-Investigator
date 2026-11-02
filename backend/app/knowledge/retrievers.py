@@ -15,11 +15,13 @@ Ranking = list[tuple[int, float]]
 K1, B = 1.5, 0.75
 RRF_K = 60
 _CHAR_NGRAM = 4
+_UNIT_TOLERANCE = 1e-3
 
 
 class Retriever(Protocol):
     name: str
     score_kind: str
+    index: KnowledgeIndex
 
     def rank(self, tokens: Sequence[str], query: str, candidates: Iterable[int]) -> Ranking: ...
 
@@ -32,9 +34,27 @@ class VectorEncoder(Protocol):
     def encode(self, text: str) -> Mapping[Hashable, float]: ...
 
 
+class EmbeddingProvider(Protocol):
+    """A local embedding model. Documents and queries are separate because some models format them differently."""
+    identity: Mapping[str, str]
+    dimension: int
+
+    def encode_documents(self, texts: Sequence[str]) -> Sequence[Sequence[float]]: ...
+
+    def encode_query(self, text: str) -> Sequence[float]: ...
+
+
 def _ordered(scores: dict[int, float]) -> Ranking:
     # Chunks are sorted by citation, so position is the deterministic tie-break.
     return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+
+
+def bm25_term(index: KnowledgeIndex, position: int, term: str) -> float:
+    frequency = index.term_counts[position].get(term, 0)
+    if not frequency:
+        return 0.0
+    norm = 1 - B + B * index.lengths[position] / index.average_length
+    return index.idf(term) * frequency * (K1 + 1) / (frequency + K1 * norm)
 
 
 class BM25Retriever:
@@ -45,16 +65,11 @@ class BM25Retriever:
         self.index = index
 
     def rank(self, tokens: Sequence[str], query: str, candidates: Iterable[int]) -> Ranking:
-        index, scores = self.index, {}
+        scores = {}
         # Sorted: float addition is order-sensitive and set order changes with PYTHONHASHSEED.
         terms = sorted(set(tokens))
         for position in candidates:
-            counts, score = index.term_counts[position], 0.0
-            for term in terms:
-                if not (frequency := counts.get(term, 0)):
-                    continue
-                norm = 1 - B + B * index.lengths[position] / index.average_length
-                score += index.idf(term) * frequency * (K1 + 1) / (frequency + K1 * norm)
+            score = sum(bm25_term(self.index, position, term) for term in terms)
             if score > 0:
                 scores[position] = score
         return _ordered(scores)
@@ -92,7 +107,7 @@ class TfidfEncoder:
 
 class VectorRetriever:
     def __init__(self, index: KnowledgeIndex, encoder: VectorEncoder):
-        self.name, self.score_kind = encoder.name, encoder.score_kind
+        self.name, self.score_kind, self.index = encoder.name, encoder.score_kind, index
         self._encoder = encoder
         self._vectors = tuple(_unit(encoder.encode(chunk.index_text)) for chunk in index.chunks)
 
@@ -105,6 +120,36 @@ class VectorRetriever:
             if score > 0:
                 scores[position] = score
         return _ordered(scores)
+
+
+def _checked(vector: Sequence[float], dimension: int) -> tuple[float, ...]:
+    values = tuple(float(value) for value in vector)
+    if len(values) != dimension:
+        raise ValueError("vector has the wrong dimension")
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("vector is not finite")
+    if abs(math.sumprod(values, values) - 1) > _UNIT_TOLERANCE:
+        raise ValueError("vector is not unit length")
+    return values
+
+
+class SemanticRetriever:
+    """Cosine ranking over vectors encoded elsewhere. A malformed vector is refused, never ranked."""
+    name = "semantic"
+    score_kind = "cosine"
+
+    def __init__(self, index: KnowledgeIndex, provider: EmbeddingProvider, vectors: Sequence[Sequence[float]]):
+        if len(vectors) != len(index.chunks):
+            raise ValueError("vector count does not match the index")
+        self.index, self._provider = index, provider
+        self._vectors = tuple(_checked(vector, provider.dimension) for vector in vectors)
+
+    def scores(self, query: str, candidates: Iterable[int]) -> dict[int, float]:
+        vector = _checked(self._provider.encode_query(query), self._provider.dimension)
+        return {position: math.sumprod(vector, self._vectors[position]) for position in candidates}
+
+    def rank(self, tokens: Sequence[str], query: str, candidates: Iterable[int]) -> Ranking:
+        return _ordered({position: score for position, score in self.scores(query, candidates).items() if score > 0})
 
 
 class HybridRetriever:

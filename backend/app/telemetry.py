@@ -43,18 +43,20 @@ _ENUMS = {
     "audit_action": {"run_grant_issued", "run_grant_consumed", "proposal_created", "proposal_approved",
                      "proposal_rejected", "rollback_executed", "investigation_no_action", "tool_call",
                      "agent_run_running", "agent_run_success", "agent_run_failed", "agent_run_interrupted"},
-    "retrieval_strategy": {"bm25", "tfidf_vector", "hybrid_rrf"},
+    "retrieval_strategy": {"bm25", "tfidf_vector", "hybrid_rrf", "semantic", "hybrid_semantic", "bm25_synonyms"},
     "retrieval_outcome": {"ok", "no_relevant_document", "invalid_request", "failed"},
+    "retrieval_fallback": {"runtime_missing", "model_unavailable"},
     "failure_category": {"invalid_query", "invalid_strategy", "invalid_k", "invalid_filter", "internal_error"},
 }
 _INTS = {"run_id", "audit_event_id", "evidence_count", "missing_count", "input_tokens", "cached_tokens",
          "output_tokens", "http_status_code", "dropped_step_spans", "returned_chunks", "withheld_documents",
-         "indexed_documents", "indexed_chunks"}
+         "indexed_documents", "indexed_chunks", "encoded_texts", "truncated_texts"}
 _REFS = {"incident_ref", "session_ref", "thread_ref", "message_ref", "proposal_ref", "database_ref"}
 _COST = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,12})?$")
 _SPAN_NAMES = frozenset({
     "agent.investigation", "cominty.chat.invoke", "cominty.chat.stream", "cominty.progress.step",
-    "evaluation.case", "http.investigation", "knowledge.index.build", "knowledge.retrieve", "mcp.tool.invoke",
+    "evaluation.case", "http.investigation", "knowledge.embedding.encode", "knowledge.embedding.load",
+    "knowledge.index.build", "knowledge.retrieve", "mcp.tool.invoke",
     "policy.assess", "reviewer.grant.issue", "reviewer.proposal.decide", "reviewer.run.reserve", "service.verify",
     "sqlite.agent_run.record", "sqlite.audit.append", "sqlite.no_action.record",
     "sqlite.proposal.create", "sqlite.rollback.execute",
