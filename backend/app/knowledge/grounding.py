@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
 
 from .chunking import Chunk
-from .engine import RetrievalResponse
+from .engine import DEFAULT_STRATEGY, FALLBACK_REASONS, MAX_K, MAX_PER_DOCUMENT, RetrievalResponse
 from .index import KnowledgeIndex
 
 SCHEMA = "cloudpilot.knowledge.grounding/v2"
@@ -65,11 +66,25 @@ def _item_is_valid(item: object, index: KnowledgeIndex) -> bool:
             and hashlib.sha256(item["text"].encode("utf-8", "surrogatepass")).hexdigest() == chunk.content_sha256)
 
 
-def verify_packet(packet: dict, index: KnowledgeIndex) -> list:
-    """Return every citation that does not resolve to the exact indexed text.
+def _same(left: object, right: object) -> bool:
+    """Equality that never lets 1, 1.0 and True stand in for each other, at any depth."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return set(left) == set(right) and all(_same(value, right[key]) for key, value in left.items())
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(map(_same, left, right))
+    return left == right
 
-    A forged packet can hold any JSON value here, so entries may be unhashable or not strings.
+
+def verify_packet(packet: object, index: KnowledgeIndex) -> list:
+    """Citation-level check only. Internal helper: an empty result does not make a packet trustworthy.
+
+    Use `validate_packet` / `accept_grounding_packet` before consuming a packet. A forged packet can hold any JSON
+    value here, so malformed containers are reported as a marker string instead of raising.
     """
+    if not isinstance(packet, dict) or not isinstance(packet.get("items"), list) or not isinstance(packet.get("citations"), list):
+        return ["malformed_packet"]
     invalid = [item.get("citation") if isinstance(item, dict) else item for item in packet["items"]
                if not _item_is_valid(item, index)]
     for citation in packet["citations"]:
@@ -77,7 +92,8 @@ def verify_packet(packet: dict, index: KnowledgeIndex) -> list:
             resolve_citation(index, citation)
         except CitationError:
             invalid.append(citation)
-    return [citation for position, citation in enumerate(invalid) if citation not in invalid[:position]]
+    return [citation for position, citation in enumerate(invalid)
+            if not any(_same(citation, seen) for seen in invalid[:position])]
 
 
 def _status(response: RetrievalResponse) -> str:
@@ -110,3 +126,212 @@ def grounding_packet(response: RetrievalResponse, index: KnowledgeIndex) -> dict
                            "counterpart_retrieved": item.counterpart_retrieved} for item in response.conflicts],
             "withheld_documents": list(response.withheld_documents),
             "superseded_excluded": list(response.superseded_excluded), "fallback": _fallback(response)}
+
+
+# ---- Complete packet validation (Issue #18) ----------------------------------------------------------------------
+#
+# Two separate questions. `validate_packet` asks whether a packet is well formed and consistent with the authoritative
+# records the engine holds (document metadata, quarantine and supersession state, constants, strategy registry). It
+# cannot tell whether a packet that passes is the one a retrieval actually produced: rank, score and the choice of
+# returned chunks are dynamic. `authenticate_packet` answers that by rebuilding the packet from the trusted
+# `RetrievalResponse` and comparing it exactly. `accept_grounding_packet` is the one call a consumer makes. It fails
+# closed: without a trusted response a packet is never usable. Error codes are fixed strings and never contain input.
+
+_RESULT_STATUSES = frozenset({"reference_found", "conflicting_guidance", "no_relevant_document"})
+_REJECTED_STATUSES = frozenset({"invalid_request", "retrieval_failed"})
+_ECHOED_STRATEGY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_MAX_EXACT_INT = 2 ** 53
+_FALLBACK_KEYS = frozenset({"requested_strategy", "reason", "notice"})
+
+
+@dataclass(frozen=True)
+class GroundingVerdict:
+    """What a consumer may rely on. Only `usable` permits reading packet data."""
+    errors: tuple[str, ...]
+    schema_valid: bool
+    authentic: bool
+
+    @property
+    def usable(self) -> bool:
+        return self.schema_valid and self.authentic and not self.errors
+
+
+def _exact_int(value: object) -> bool:
+    return type(value) is int and abs(value) < _MAX_EXACT_INT
+
+
+def _finite_number(value: object) -> bool:
+    return (type(value) is float and value - value == 0) or _exact_int(value)
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(type(entry) is str for entry in value)
+
+
+def _sorted_unique(value: object) -> bool:
+    return _strings(value) and value == sorted(set(value))
+
+
+def _check_item(item: object, engine, add) -> Chunk | None:
+    if not isinstance(item, dict):
+        add("item_not_object")
+        return None
+    keys = set(item)
+    if keys - ITEM_KEYS:
+        add("item_unexpected_keys")
+    if ITEM_KEYS - keys:
+        add("item_missing_keys")
+    if keys != ITEM_KEYS:
+        return None
+    try:
+        chunk = resolve_citation(engine.index, item["citation"])
+    except CitationError as error:
+        add(f"citation:{error.code}")
+        return None
+    book = engine.books[chunk.doc_id]
+    authoritative = {"doc_id": chunk.doc_id, "version": chunk.version, "title": chunk.title, "category": chunk.category,
+                     "section": chunk.section, "status": chunk.status, "superseded_by": book.superseded_by,
+                     "synthetic": True, "source_name": chunk.source_name, "start_line": chunk.start_line,
+                     "end_line": chunk.end_line, "content_sha256": chunk.content_sha256, "text": chunk.text,
+                     "source_references": [dict(reference) for reference in book.source_references]}
+    for field, expected in authoritative.items():
+        if not _same(item[field], expected):
+            add(f"item_field:{field}")
+    if not _finite_number(item["score"]):
+        add("item_score")
+    return chunk
+
+
+def _check_strategy(packet: dict, engine, add) -> str | None:
+    """Returns the strategy that executed, or None when it cannot be established."""
+    strategy, fallback, status = packet["strategy"], packet["fallback"], packet["status"]
+    if fallback is not None:
+        valid = (isinstance(fallback, dict) and set(fallback) == _FALLBACK_KEYS
+                 and type(fallback["requested_strategy"]) is str and type(fallback["reason"]) is str
+                 and fallback["reason"] in FALLBACK_REASONS and fallback["requested_strategy"] in engine.unavailable
+                 and engine.unavailable[fallback["requested_strategy"]] == fallback["reason"]
+                 and fallback["requested_strategy"] not in engine.strategies and _same(fallback["notice"], FALLBACK_NOTICE)
+                 and status in _RESULT_STATUSES)
+        if not valid:
+            add("fallback")
+            return None
+        if not _same(strategy, DEFAULT_STRATEGY):
+            add("strategy")
+            return None
+        return DEFAULT_STRATEGY
+    if type(strategy) is str and strategy in engine.strategies:
+        return strategy
+    # A rejected request echoes the caller's strategy text, so only a short, inert identifier is tolerated there.
+    echoed = (status in _REJECTED_STATUSES and type(strategy) is str
+              and (strategy == "" or _ECHOED_STRATEGY.fullmatch(strategy) is not None))
+    if not echoed:
+        add("strategy")
+    return None
+
+
+def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
+    if not isinstance(packet, dict):
+        add("packet_not_object")
+        return
+    keys = set(packet)
+    if keys - PACKET_KEYS:
+        add("packet_unexpected_keys")
+    if PACKET_KEYS - keys:
+        add("packet_missing_keys")
+    if keys != PACKET_KEYS:
+        return
+    for field, expected in (("schema", SCHEMA), ("trust", "untrusted_reference_data"), ("score_notice", SCORE_NOTICE),
+                            ("index_fingerprint", engine.index.fingerprint)):
+        if not _same(packet[field], expected):
+            add("schema_version" if field == "schema" else field)
+    if packet["authorizes_action"] is not False:
+        add("authorizes_action")
+    items, citations, status = packet["items"], packet["citations"], packet["status"]
+    for name, value in (("items", items), ("citations", citations), ("conflicts", packet["conflicts"])):
+        if not isinstance(value, list):
+            add(f"{name}_container")
+    if not (isinstance(items, list) and isinstance(citations, list) and isinstance(packet["conflicts"], list)):
+        return
+    chunks = [_check_item(item, engine, add) for item in items]
+    valid = [(item, chunk) for item, chunk in zip(items, chunks) if chunk is not None]
+    if len(items) > MAX_K:
+        add("too_many_items")
+    if not _same([item.get("citation") if isinstance(item, dict) else None for item in items], citations):
+        add("citations_mismatch")
+    cited = [chunk.citation for _, chunk in valid]
+    if len(set(cited)) != len(cited):
+        add("duplicate_citation")
+    if not _same([item.get("rank") if isinstance(item, dict) else None for item in items], list(range(1, len(items) + 1))):
+        add("item_rank")
+    documents = [chunk.doc_id for _, chunk in valid]
+    if any(documents.count(doc_id) > MAX_PER_DOCUMENT for doc_id in set(documents)):
+        add("too_many_per_document")
+    if any(doc_id in engine.quarantined for doc_id in documents):
+        add("quarantined_item")
+    if not allow_superseded and any(chunk.status == "superseded" for _, chunk in valid):
+        add("superseded_item")
+    retrieved = sorted(set(documents))
+    conflicts = [{"doc_id": doc_id, "conflicts_with": other, "counterpart_retrieved": other in retrieved}
+                 for doc_id in retrieved for other in engine.books[doc_id].conflicts_with]
+    if len(valid) == len(items) and not _same(packet["conflicts"], conflicts):
+        add("conflicts")
+    if type(status) is not str or status not in _GUIDANCE:
+        add("status")
+    else:
+        expected = ("conflicting_guidance" if conflicts else "reference_found") if items else None
+        if (items and status != expected) or (not items and status in ("reference_found", "conflicting_guidance")):
+            add("status")
+        if not _same(packet["guidance"], _GUIDANCE[status]):
+            add("guidance")
+    if status in _REJECTED_STATUSES and (items or packet["conflicts"]):
+        add("items_on_rejected_request")
+    for field, allowed in (("withheld_documents", engine.quarantined),
+                           ("superseded_excluded", {doc_id for doc_id, book in engine.books.items()
+                                                    if book.status == "superseded"})):
+        value = packet[field]
+        if not _sorted_unique(value) or not set(value) <= allowed or (status in _REJECTED_STATUSES and value):
+            add(field)
+    executed = _check_strategy(packet, engine, add)
+    if executed is not None:
+        kind = engine.strategies[executed].score_kind
+        if not all(isinstance(item, dict) and _same(item.get("score_kind"), kind) for item in items):
+            add("item_score_kind")
+
+
+def validate_packet(packet: object, engine, *, allow_superseded: bool = False) -> list[str]:
+    """Return stable, content-free error codes for any JSON value. An empty list means schema-valid, not authentic.
+
+    `engine` is the trusted KnowledgeEngine that owns the index, document records, quarantine set and strategy registry.
+    Superseded items are rejected unless the caller explicitly asked for them.
+    """
+    found: list[str] = []
+    try:
+        _check_packet(packet, engine, allow_superseded, found.append)
+    except Exception:
+        found.append("validator_failure")
+    return list(dict.fromkeys(found))
+
+
+def authenticate_packet(packet: object, response: RetrievalResponse, engine, *, allow_superseded: bool = False) -> list[str]:
+    """Schema validation plus an exact comparison with the packet rebuilt from the trusted retrieval response."""
+    found = validate_packet(packet, engine, allow_superseded=allow_superseded)
+    try:
+        rebuilt = grounding_packet(response, engine.index)
+        if not _same(packet, rebuilt):
+            found.append("packet_not_authentic")
+    except Exception:
+        found.append("response_invalid")
+    return found
+
+
+def accept_grounding_packet(packet: object, engine, *, trusted_response: RetrievalResponse | None = None,
+                            allow_superseded: bool = False) -> GroundingVerdict:
+    """The read-only gate a consumer (Phase 7B) must pass before reading any packet data. Never raises, fails closed.
+
+    Without the trusted response the packet came from, authenticity cannot be established and `usable` is False.
+    """
+    schema = validate_packet(packet, engine, allow_superseded=allow_superseded)
+    if trusted_response is None:
+        return GroundingVerdict((*schema, "authenticity_unverified"), not schema, False)
+    full = authenticate_packet(packet, trusted_response, engine, allow_superseded=allow_superseded)
+    return GroundingVerdict(tuple(full), not schema, not full)
