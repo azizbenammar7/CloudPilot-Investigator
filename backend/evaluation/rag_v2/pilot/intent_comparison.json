@@ -1,0 +1,63 @@
+{
+  "answerability_agreement": 0.9667,
+  "confidence_agreement": 0.8333,
+  "disagreements": [
+    {
+      "differences": {
+        "answerability": {
+          "author_intent": "partial",
+          "labels": "answerable"
+        },
+        "primary_docs": {
+          "author_intent": "",
+          "labels": "RB-EVID-INSUFFICIENT-001"
+        },
+        "supporting_docs": {
+          "author_intent": "RB-EVID-INSUFFICIENT-001",
+          "labels": ""
+        }
+      },
+      "id": "p-001",
+      "query": "traffic dropped suddenly this morning"
+    },
+    {
+      "differences": {
+        "primary_docs": {
+          "author_intent": "RB-DEPLOY-CONFIG-002;RB-EXT-PROVIDER-001",
+          "labels": "RB-DEPLOY-CONFIG-002"
+        },
+        "query_class": {
+          "author_intent": "multi_doc",
+          "labels": "paraphrase"
+        },
+        "supporting_docs": {
+          "author_intent": "",
+          "labels": "RB-EXT-PROVIDER-001"
+        }
+      },
+      "id": "p-004",
+      "query": "a secret was rotated last night and now the vendor API rejects all our calls"
+    },
+    {
+      "differences": {
+        "primary_docs": {
+          "author_intent": "RB-APP-RETRY-002;RB-EXT-RATELIMIT-002",
+          "labels": "RB-EXT-RATELIMIT-002"
+        },
+        "supporting_docs": {
+          "author_intent": "",
+          "labels": "RB-APP-RETRY-002"
+        }
+      },
+      "id": "p-018",
+      "query": "the vendor is throttling us, do we switch client retries off or only slow them down"
+    }
+  ],
+  "expected_flag_agreement": 1.0,
+  "identical_rows": 27,
+  "mean_relevant_jaccard": 1.0,
+  "not_inter_annotator_agreement": "The same model wrote both sides, so high agreement does not show that labels are correct.",
+  "primary_exact_agreement": 0.9,
+  "query_class_agreement": 0.9667,
+  "rows": 30
+}

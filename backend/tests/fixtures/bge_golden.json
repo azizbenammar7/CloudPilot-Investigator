@@ -1,0 +1,31 @@
+{
+  "note": "Produced by this ONNX stack at the pinned revision. It detects drift, and it does not prove parity with a PyTorch reference.",
+  "documents": [
+    {
+      "text": "A pod reports CrashLoopBackOff and the restart count climbs on every check.",
+      "first_eight": [
+        -0.050989,
+        -0.026605,
+        0.006012,
+        -0.01637,
+        0.010943,
+        -0.036977,
+        0.096569,
+        0.014693
+      ]
+    },
+    {
+      "text": "The node condition MemoryPressure turns true and pods show the status Evicted.",
+      "first_eight": [
+        -0.056553,
+        0.022887,
+        0.011693,
+        0.011357,
+        0.003704,
+        -0.023476,
+        0.011822,
+        -0.025468
+      ]
+    }
+  ]
+}

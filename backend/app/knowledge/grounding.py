@@ -11,7 +11,7 @@ from .chunking import Chunk
 from .engine import RetrievalResponse
 from .index import KnowledgeIndex
 
-SCHEMA = "cloudpilot.knowledge.grounding/v1"
+SCHEMA = "cloudpilot.knowledge.grounding/v2"
 SCORE_NOTICE = "Scores rank results within this query only. They are not calibrated confidence probabilities."
 _GUIDANCE = {
     "reference_found": "Reference material only. It is not evidence about the current incident and grants no "
@@ -25,10 +25,12 @@ _GUIDANCE = {
 }
 PACKET_KEYS = frozenset({"schema", "trust", "authorizes_action", "status", "guidance", "score_notice", "strategy",
                          "index_fingerprint", "items", "citations", "conflicts", "withheld_documents",
-                         "superseded_excluded"})
+                         "superseded_excluded", "fallback"})
 ITEM_KEYS = frozenset({"citation", "doc_id", "version", "title", "category", "section", "rank", "score", "score_kind",
                        "status", "superseded_by", "synthetic", "source_name", "start_line", "end_line",
                        "content_sha256", "source_references", "text"})
+FALLBACK_NOTICE = ("The requested retrieval could not run. These results come from the lexical strategy under the "
+                   "lexical gate, so treat them as lexical matches only.")
 _CITATION = re.compile(r"([A-Z0-9-]+)@([0-9]+\.[0-9]+\.[0-9]+)#[a-z0-9-]+:[0-9]{2,}")
 
 
@@ -89,6 +91,12 @@ def _item(result) -> dict:
     return item | {"source_references": [dict(reference) for reference in result.source_references]}
 
 
+def _fallback(response: RetrievalResponse) -> dict | None:
+    if response.fallback_reason is None:
+        return None
+    return {"requested_strategy": response.requested_strategy, "reason": response.fallback_reason, "notice": FALLBACK_NOTICE}
+
+
 def grounding_packet(response: RetrievalResponse, index: KnowledgeIndex) -> dict:
     items = [item for item in map(_item, response.results) if _item_is_valid(item, index)]
     status = _status(response)
@@ -101,4 +109,4 @@ def grounding_packet(response: RetrievalResponse, index: KnowledgeIndex) -> dict
             "conflicts": [{"doc_id": item.doc_id, "conflicts_with": item.conflicts_with,
                            "counterpart_retrieved": item.counterpart_retrieved} for item in response.conflicts],
             "withheld_documents": list(response.withheld_documents),
-            "superseded_excluded": list(response.superseded_excluded)}
+            "superseded_excluded": list(response.superseded_excluded), "fallback": _fallback(response)}

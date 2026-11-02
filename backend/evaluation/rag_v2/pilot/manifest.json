@@ -1,0 +1,20 @@
+{
+  "blindness_note": "author_intent.csv was not opened before the freeze, but the same session wrote it, so its content was known.",
+  "corpus_fingerprint": "6f8d5cd6e47ac0921c820818ed936b85fcb4aabbb1362169b6b683ce1ff5678e",
+  "dataset": "cloudpilot-rag-v2-pilot",
+  "engine_exposure": "No pilot question was run through any retriever or the gate before the labels were frozen.",
+  "frozen": true,
+  "independent_human_labels": false,
+  "label_guide_sha256": "d68fcde60f2b10014731e0439904d41e0c97e6c572d2205ecfa2dafbe279fb59",
+  "label_guide_version": 1,
+  "label_method": "Labelled by Claude Code from the full text of all 20 runbooks, without retrieval output.",
+  "label_source": "ai-generated",
+  "labeler": "claude-code-opus-5-5-ai-generated",
+  "labels_blind_to_author_intent": false,
+  "purpose": "Test the labelling guide. Pilot rows may join the development set and never the sealed holdout.",
+  "query_author": "claude-opus-5-5, after reading the corpus and the regression queries",
+  "query_set_sha256": "27279db53f2bd4e624d41ca7cf6b97daa2d491cb2c265f0ff22d284ce5821bb5",
+  "regression_queries_sha256": "d2a2cc6c2dea2b4b552ae479ccb60c375c58856936c2981912c6c3481a4fe4ac",
+  "rows": 30,
+  "version": "0.2.0"
+}
