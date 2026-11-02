@@ -165,7 +165,7 @@ def _finite_number(value: object) -> bool:
 
 
 def _strings(value: object) -> bool:
-    return isinstance(value, list) and all(type(entry) is str for entry in value)
+    return type(value) is list and all(type(entry) is str for entry in value)
 
 
 def _sorted_unique(value: object) -> bool:
@@ -173,7 +173,7 @@ def _sorted_unique(value: object) -> bool:
 
 
 def _check_item(item: object, engine, add) -> Chunk | None:
-    if not isinstance(item, dict):
+    if type(item) is not dict:
         add("item_not_object")
         return None
     keys = set(item)
@@ -206,7 +206,7 @@ def _check_strategy(packet: dict, engine, add) -> str | None:
     """Returns the strategy that executed, or None when it cannot be established."""
     strategy, fallback, status = packet["strategy"], packet["fallback"], packet["status"]
     if fallback is not None:
-        valid = (isinstance(fallback, dict) and set(fallback) == _FALLBACK_KEYS
+        valid = (type(fallback) is dict and set(fallback) == _FALLBACK_KEYS
                  and type(fallback["requested_strategy"]) is str and type(fallback["reason"]) is str
                  and fallback["reason"] in FALLBACK_REASONS and fallback["requested_strategy"] in engine.unavailable
                  and engine.unavailable[fallback["requested_strategy"]] == fallback["reason"]
@@ -230,7 +230,7 @@ def _check_strategy(packet: dict, engine, add) -> str | None:
 
 
 def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
-    if not isinstance(packet, dict):
+    if type(packet) is not dict:
         add("packet_not_object")
         return
     keys = set(packet)
@@ -248,20 +248,20 @@ def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
         add("authorizes_action")
     items, citations, status = packet["items"], packet["citations"], packet["status"]
     for name, value in (("items", items), ("citations", citations), ("conflicts", packet["conflicts"])):
-        if not isinstance(value, list):
+        if not type(value) is list:
             add(f"{name}_container")
-    if not (isinstance(items, list) and isinstance(citations, list) and isinstance(packet["conflicts"], list)):
+    if not (type(items) is list and type(citations) is list and type(packet["conflicts"]) is list):
         return
     chunks = [_check_item(item, engine, add) for item in items]
     valid = [(item, chunk) for item, chunk in zip(items, chunks) if chunk is not None]
     if len(items) > MAX_K:
         add("too_many_items")
-    if not _same([item.get("citation") if isinstance(item, dict) else None for item in items], citations):
+    if not _same([item.get("citation") if type(item) is dict else None for item in items], citations):
         add("citations_mismatch")
     cited = [chunk.citation for _, chunk in valid]
     if len(set(cited)) != len(cited):
         add("duplicate_citation")
-    if not _same([item.get("rank") if isinstance(item, dict) else None for item in items], list(range(1, len(items) + 1))):
+    if not _same([item.get("rank") if type(item) is dict else None for item in items], list(range(1, len(items) + 1))):
         add("item_rank")
     documents = [chunk.doc_id for _, chunk in valid]
     if any(documents.count(doc_id) > MAX_PER_DOCUMENT for doc_id in set(documents)):
@@ -294,7 +294,7 @@ def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
     executed = _check_strategy(packet, engine, add)
     if executed is not None:
         kind = engine.strategies[executed].score_kind
-        if not all(isinstance(item, dict) and _same(item.get("score_kind"), kind) for item in items):
+        if not all(type(item) is dict and _same(item.get("score_kind"), kind) for item in items):
             add("item_score_kind")
 
 

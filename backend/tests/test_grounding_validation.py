@@ -608,3 +608,21 @@ def test_validator_adds_no_authority_path_or_mcp_tool():
                {a.name for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Import) for a in n.names}
     assert not any(name and any(word in name for word in ("store", "mcp", "api", "action_policy", "sqlite3"))
                    for name in imported)
+
+
+def test_container_subclasses_with_shifting_reads_are_rejected(engine):
+    """A dict or list subclass can answer differently on each read, so it could pass the check and then change."""
+    class Shifting(dict):
+        reads = 0
+
+        def __getitem__(self, key):
+            Shifting.reads += 1
+            return super().__getitem__(key) if key != "authorizes_action" or Shifting.reads < 3 else True
+
+    response, packet = make(engine)
+    assert "packet_not_object" in errors(Shifting(packet), engine)
+    for field in ("items", "citations", "conflicts"):
+        forged = copy.deepcopy(packet)
+        forged[field] = type("Sub", (list,), {})(forged[field])
+        assert errors(forged, engine), field
+    assert not accept_grounding_packet(Shifting(packet), engine, trusted_response=response).usable
