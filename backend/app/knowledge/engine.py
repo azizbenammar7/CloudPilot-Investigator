@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Protocol, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 
 from .. import telemetry
 from .chunking import Chunk, chunk_runbook, document_signals
@@ -75,17 +75,21 @@ class RetrievalResponse:
 
 
 class RelevanceGate(Protocol):
-    """Decides whether a ranked chunk is good enough to return. Document policy always runs afterwards."""
+    """Decides whether a ranked chunk is good enough to return. Document policy always runs afterwards.
 
-    def accepts(self, query: str, position: int, coverage: float) -> bool: ...
+    One gate serves simultaneous searches, so it holds settings only. Anything a search works out lives in the function
+    it returns. `candidates` are the chunks this request's filters admit, and `eligible` are the ones policy can return.
+    """
+
+    def for_request(self, query: str, candidates: Sequence[int], eligible: Sequence[int]) -> Callable[[int, float], bool]: ...
 
 
 @dataclass(frozen=True)
 class CoverageGate:
     min_coverage: float
 
-    def accepts(self, query: str, position: int, coverage: float) -> bool:
-        return coverage >= self.min_coverage
+    def for_request(self, query: str, candidates: Sequence[int], eligible: Sequence[int]) -> Callable[[int, float], bool]:
+        return lambda position, coverage: coverage >= self.min_coverage
 
 
 class KnowledgeEngine:
@@ -136,6 +140,11 @@ class KnowledgeEngine:
                 and (filters.platform is None or filters.platform in chunk.platforms)
                 and (filters.section is None or chunk.section_slug == filters.section))
 
+    def _eligible(self, candidates: Sequence[int], include_superseded: bool) -> list[int]:
+        chunks = self.index.chunks
+        return [position for position in candidates if chunks[position].doc_id not in self.quarantined
+                and (include_superseded or chunks[position].status != "superseded")]
+
     def _coverage(self, terms: Sequence[str], position: int) -> float:
         """IDF-weighted share of the query found in a chunk. Used to abstain, not to rank."""
         counts = self.index.term_counts[position]
@@ -176,11 +185,12 @@ class KnowledgeEngine:
         executed = DEFAULT_STRATEGY if fallback else strategy
         retriever, gate = self.strategies[executed], CoverageGate(self.min_coverage) if fallback else self.gate
         terms = sorted(set(tokens))
+        accepts = gate.for_request(query, candidates, self._eligible(candidates, include_superseded))
         results: list[RetrievalResult] = []
         withheld, superseded, per_document = set(), set(), {}
         for position, score in retriever.rank(tokens, query, candidates):
             coverage = self._coverage(terms, position)
-            if not gate.accepts(query, position, coverage):
+            if not accepts(position, coverage):
                 continue
             chunk = self.index.chunks[position]
             if chunk.doc_id in self.quarantined:

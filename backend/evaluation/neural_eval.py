@@ -1,7 +1,8 @@
-"""Development runs for local neural retrieval. Runs offline, and development rows are all it can load.
+"""Development runs for local neural retrieval. Runs offline. Tuning reads development rows only, and the safety checks
+also read the regression test split, as aggregates that no selection uses. Nothing here can load the sealed holdout.
 
-Every input file is checked against the frozen manifest. Ranking is measured with the gate off and refusal end to end,
-so neither can hide the other. Results here are for tuning, and they are not a performance claim.
+Row files, the cross-domain split and the corpus are checked against the frozen manifest. Ranking is measured with the
+gate off and refusal end to end, so neither can hide the other. Results are for tuning, and they are not a performance claim.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from app.knowledge.corpus import Runbook
 from app.knowledge.engine import DEFAULT_MIN_COVERAGE, CoverageGate, KnowledgeEngine
 from app.knowledge.index import KnowledgeIndex
 from app.knowledge.retrievers import (BM25Retriever, EmbeddingProvider, HybridRetriever, Ranking, SemanticRetriever)
-from app.knowledge.synonyms import Lexicon, SynonymCoverageGate, SynonymRetriever, require_corpus_terms
+from app.knowledge.synonyms import CONDITIONAL, OWNER_APPROVED, Lexicon, SynonymCoverageGate, SynonymRetriever, require_corpus_terms
 from app.knowledge.text import tokenize
 
 from . import labeling, sealed_eval as sealed
@@ -32,6 +33,7 @@ NEAR_DOMAIN_LIMIT = 0.10
 OFF_TOPIC_LIMIT = 0.05
 TOP_K = 5
 CV_FOLDS = 5
+SYNONYM_THRESHOLDS = (DEFAULT_MIN_COVERAGE, 0.49)
 NEURAL_STRATEGIES = ("semantic", "hybrid_semantic")
 RANDOM_SEEDS = 1000
 _Z = 1.959963984540054
@@ -124,47 +126,33 @@ class CosineGate:
 
     def __init__(self, semantic: SemanticRetriever, threshold: float, coverage: float | None = None):
         self.semantic, self.threshold, self.coverage = semantic, threshold, coverage
-        self._query: str | None = None
-        self._scores: Mapping[int, float] = {}
 
-    def accepts(self, query: str, position: int, coverage: float) -> bool:
-        if self.coverage is not None and coverage >= self.coverage:
-            return True
-        if query != self._query:
-            self._query = query
-            self._scores = self.semantic.scores(query, range(len(self.semantic.index.chunks)))
-        return self._scores[position] >= self.threshold
+    def for_request(self, query: str, candidates: Sequence[int], eligible: Sequence[int]) -> Callable[[int, float], bool]:
+        scores = self.semantic.scores(query, candidates)
+        def accepts(position: int, coverage: float) -> bool:
+            return (self.coverage is not None and coverage >= self.coverage) or scores[position] >= self.threshold
+        return accepts
 
 
 class AgreementGate:
     """BGE and BM25 must pick the same best document, and each chunk must still reach the cosine threshold.
 
-    They fail differently: BGE drifts to the nearest topic, and BM25 follows shared words. Reads permitted chunks only,
-    so a quarantined or superseded document can never vouch for a question. It judges the whole permitted corpus, so
-    request filters do not narrow the decision. Evaluation runs use no filters.
+    They fail differently: BGE drifts to the nearest topic, and BM25 follows shared words. Only chunks this request may
+    return get a vote, so a filtered-out, quarantined or superseded document can never vouch for a question.
     """
 
-    def __init__(self, semantic, lexical, permitted: Sequence[int], threshold: float):
-        self.semantic, self.lexical, self.permitted, self.threshold = semantic, lexical, tuple(permitted), threshold
-        self._query: str | None = None
-        self._scores: Mapping[int, float] = {}
-        self._agreed = False
+    def __init__(self, semantic, lexical, threshold: float):
+        self.semantic, self.lexical, self.threshold = semantic, lexical, threshold
 
-    def _decide(self, query: str) -> None:
-        self._query = query
-        self._scores = self.semantic.scores(query, self.permitted)
-        self._agreed = False
-        if not self._scores:
-            return
-        chunks = self.semantic.index.chunks
-        best = max(self._scores, key=lambda position: (self._scores[position], -position))
-        lexical = self.lexical.rank(tokenize(query), query, self.permitted)
-        self._agreed = bool(lexical) and chunks[lexical[0][0]].doc_id == chunks[best].doc_id
-
-    def accepts(self, query: str, position: int, coverage: float) -> bool:
-        if query != self._query:
-            self._decide(query)
-        return self._agreed and self._scores.get(position, -math.inf) >= self.threshold
+    def for_request(self, query: str, candidates: Sequence[int], eligible: Sequence[int]) -> Callable[[int, float], bool]:
+        scores = self.semantic.scores(query, candidates)
+        lexical = self.lexical.rank(tokenize(query), query, eligible)
+        agreed = False
+        if lexical and eligible:
+            chunks = self.semantic.index.chunks
+            best = max(eligible, key=lambda position: (scores[position], -position))
+            agreed = chunks[lexical[0][0]].doc_id == chunks[best].doc_id
+        return lambda position, coverage: agreed and scores[position] >= self.threshold
 
 
 class QueryMemo:
@@ -229,8 +217,9 @@ def neural_engine(books: Sequence[Runbook], directory: Path, loader: Callable[[]
     provider, reason = loader()
     if provider is None:
         return KnowledgeEngine(books, unavailable={name: reason for name in NEURAL_STRATEGIES})
+    lexicon = Lexicon.load()
     try:
-        return _semantic_engine(books, provider, directory, Lexicon.load())[0]
+        return _semantic_engine(books, provider, directory, lexicon)[0]
     except Exception:
         return KnowledgeEngine(books, unavailable={name: "model_unavailable" for name in NEURAL_STRATEGIES})
 
@@ -253,14 +242,14 @@ class Engines:
 
     def __init__(self, books: Sequence[Runbook], provider: EmbeddingProvider, directory: Path,
                  hostile_books: Sequence[Runbook] | None = None, lexicon: Lexicon | None = None):
-        self.lexicon = lexicon or Lexicon.load()
+        self.lexicon, self.identity = lexicon or Lexicon.load(), provider.identity
         self.engine, self._semantic = _semantic_engine(books, provider, directory, self.lexicon)
         self.hostile, self._hostile_semantic = (self.engine, self._semantic) if hostile_books is None else _semantic_engine(
             hostile_books, provider, directory, self.lexicon)
 
     def _gate(self, engine: KnowledgeEngine, semantic: SemanticRetriever, rule: Rule, threshold: float):
         if rule.agreement:
-            return AgreementGate(semantic, engine.strategies["bm25"], _permitted(engine), threshold)
+            return AgreementGate(semantic, engine.strategies["bm25"], threshold)
         return CosineGate(semantic, threshold, rule.coverage)
 
     def use(self, rule: Rule, threshold: float) -> None:
@@ -269,6 +258,11 @@ class Engines:
 
     def use_coverage(self, minimum: float) -> None:
         self.engine.gate = self.hostile.gate = CoverageGate(minimum)
+
+    def use_lexicon(self, lexicon: Lexicon) -> None:
+        """Harness only: one run at a time. Requests in a real engine never change a lexicon."""
+        self.lexicon = lexicon
+        self.engine.strategies["bm25_synonyms"].lexicon = self.hostile.strategies["bm25_synonyms"].lexicon = lexicon
 
     def use_synonyms(self, minimum: float) -> None:
         self.engine.gate = SynonymCoverageGate(self.engine.index, self.lexicon, minimum)
@@ -329,7 +323,27 @@ def tuning_rows() -> list[dict]:
     return load_dev_rows() + load_pilot_rows() + load_regression_rows()
 
 
+def corpus_fingerprint(built: Engines) -> str:
+    return built.engine.index.fingerprint
+
+
+def provenance(built: Engines) -> dict:
+    """What a report rests on and what it is not. Refuses a corpus other than the frozen one."""
+    manifest = _manifest()
+    if corpus_fingerprint(built) != manifest["pins"]["corpus_fingerprint"]:
+        raise ValueError("corpus does not match the frozen fingerprint")
+    reviews = [entry.review for entry in built.lexicon.entries]
+    return {"evaluation_status": "development_only", "performance_claim": False, "holdout_used": False,
+            "holdout_status": "potentially_contaminated", "query_source": manifest["query_source"],
+            "label_source": manifest["label_source"], "independent_human_labels": manifest["independent_human_labels"],
+            "model": dict(built.identity), "corpus_fingerprint": corpus_fingerprint(built), "dev_sha256": manifest["dev_sha256"],
+            "lexicon": {"version": built.lexicon.version, "sha256": built.lexicon.sha256, "status": built.lexicon.status,
+                        "entries": len(reviews), "owner_approved": reviews.count(OWNER_APPROVED),
+                        "conditional_unconfirmed": reviews.count(CONDITIONAL)}}
+
+
 def load_cross_domain_rows(path: Path = CROSS_DOMAIN_TEXT) -> list[dict]:
+    _require(sealed.CROSS_DOMAIN_SPLIT, _manifest()["pins"]["cross_domain_split_sha256"])
     expected = json.loads(sealed.CROSS_DOMAIN_SPLIT.read_text(encoding="utf-8"))["dev"]
     text = json.loads(path.read_text(encoding="utf-8"))
     if set(text) != set(expected):
@@ -385,6 +399,8 @@ def pooled(scored: Sequence[Mapping]) -> dict:
     """One line per strategy. Ranking figures use answerable rows, and refusal figures use refusal rows."""
     answerable = [item for item in scored if item["strict"] is not None]
     negatives = [item for item in scored if item["type"] in ("near_domain", "out_of_domain")]
+    # Partial rows sit in the near-domain class, but returning a supporting document is correct for them.
+    refusals = [item for item in negatives if item["answerability"] == "not_answerable"]
     def refused(name: str) -> dict:
         members = [item for item in negatives if item["type"] == name]
         label = "near_domain" if name == "near_domain" else "off_topic"
@@ -397,8 +413,9 @@ def pooled(scored: Sequence[Mapping]) -> dict:
             "returned_precision": _mean([item["returned_precision"] for item in answerable]),
             "paraphrase_rows": len(paraphrases), "paraphrase_hits_at_5": sum(item["hit"] for item in paraphrases),
             "empty_on_answerable": sum(not item["ranked"] for item in answerable),
-            "negative_abstention_rate": round(sum(item["status"] == "no_relevant_document" for item in negatives) / len(negatives), 4)
-            if negatives else None,
+            "abstention_rows": len(refusals),
+            "negative_abstention_rate": round(sum(item["status"] == "no_relevant_document" for item in refusals) / len(refusals), 4)
+            if refusals else None,
             **refused("near_domain"), **refused("out_of_domain")}
 
 
@@ -470,15 +487,14 @@ def cross_validate(outcomes: Mapping[float, Sequence[Mapping]], folds: int = CV_
 
 def jackknife_hits(built: Engines, rows: Sequence[Mapping], minimum: float) -> dict:
     """Paraphrase hits when no row is helped by an entry that only that row supports."""
-    retriever, full = built.engine.strategies["bm25_synonyms"], built.lexicon
-    hits = 0
+    full, hits = built.lexicon, 0
     try:
         for row in rows:
-            built.lexicon = retriever.lexicon = full.without_row(row["id"])
+            built.use_lexicon(full.without_row(row["id"]))
             built.use_synonyms(minimum)
             hits += _run(built, [row], "bm25_synonyms")[0]["hit"]
     finally:
-        built.lexicon = retriever.lexicon = full
+        built.use_lexicon(full)
         built.use_synonyms(minimum)
     return {"rows": len(rows), "hits": hits}
 
@@ -582,6 +598,20 @@ def benchmark(built: Engines, rows: Sequence[Mapping], cross_domain: Sequence[Ma
     return {"ranking_gate_off": ranking, "end_to_end": end_to_end}
 
 
+def threshold_comparison(built: Engines, rows: Sequence[Mapping], cross_domain: Sequence[Mapping],
+                         baseline: Sequence[Mapping], thresholds: Sequence[float] = SYNONYM_THRESHOLDS) -> dict:
+    """The current lexicon at each fixed threshold, on the same rows and against the same baseline."""
+    report = {}
+    for threshold in thresholds:
+        built.use_synonyms(threshold)
+        scored = _run(built, rows, "bm25_synonyms")
+        report[str(threshold)] = {"end_to_end": measure(built, rows, cross_domain, "bm25_synonyms"), "classes": class_summary(scored),
+                                  "paired_with_A": {name: paired(baseline, scored, name) for name in ("paraphrase", "symptom")},
+                                  "safety": safety(built, "bm25_synonyms"),
+                                  "jackknife": jackknife_hits(built, [row for row in rows if row["type"] == "paraphrase"], threshold)}
+    return report
+
+
 def _selection(outcomes: Mapping[float, Sequence[Mapping]]) -> dict:
     grid = grid_of(outcomes)
     return {"grid": grid, "selected": select_threshold(grid), "cross_validated": cross_validate(outcomes)}
@@ -592,17 +622,21 @@ def _best(rules: Mapping[str, Mapping], strategy: str) -> tuple[Rule, float]:
     def quality(rule: Rule) -> tuple[float, float]:
         cell = rules[rule.name]["selected"]
         return cell["paraphrase_strict_recall"], -(cell["near_domain_false_acceptance"] + cell["off_topic_false_acceptance"])
-    rule = max((rule for rule in RULES if rule.strategy == strategy and rules[rule.name]["selected"]), key=quality)
+    qualifying = [rule for rule in RULES if rule.strategy == strategy and rules[rule.name]["selected"]]
+    if not qualifying:
+        return next(rule for rule in RULES if rule.strategy == strategy), THRESHOLDS[-1]
+    rule = max(qualifying, key=quality)
     return rule, rules[rule.name]["selected"]["threshold"]
 
 
 def develop(built: Engines, semantic: SemanticRetriever, rows: Sequence[Mapping], cross_domain: Sequence[Mapping]) -> dict:
+    label = provenance(built)
     built.use_coverage(DEFAULT_MIN_COVERAGE)
     baseline = _run(built, rows, "bm25")
     built.use_coverage(0.0)
     gate_off = {"E_bm25": _run(built, rows, "bm25"), "B_synonyms": _run(built, rows, "bm25_synonyms"),
                 "C_semantic": _run(built, rows, "semantic"), "D_hybrid": _run(built, rows, "hybrid_semantic")}
-    report = {"rows": {"tuning": len(rows), "by_source": {name: sum(row["source"] == name for row in rows)
+    report = {"provenance": label, "rows": {"tuning": len(rows), "by_source": {name: sum(row["source"] == name for row in rows)
                                                           for name in ("dev_v1", "pilot", "regression")},
                        "cross_domain": len(cross_domain)},
               "limits": {"near_domain": NEAR_DOMAIN_LIMIT, "off_topic": OFF_TOPIC_LIMIT},
@@ -628,17 +662,14 @@ def develop(built: Engines, semantic: SemanticRetriever, rows: Sequence[Mapping]
         entry["rows"] = [{key: item[key] for key in ("id", "source", "type", "status", "hit", "false_acceptance", "ranked")}
                          for item in scored]
         report["rules"][rule.name] = entry
-    synonym_outcomes = sweep_synonyms(built, rows)
-    built.use_synonyms(DEFAULT_MIN_COVERAGE)
-    fixed = _run(built, rows, "bm25_synonyms")
-    report["B_synonyms"] = {"selection": _selection(synonym_outcomes),
-                            "at_baseline_coverage": {"classes": class_summary(fixed), "citation_validity": citations(fixed),
-                                                     "paired_with_A": {name: paired(baseline, fixed, name)
-                                                                       for name in ("paraphrase", "symptom")},
-                                                     "safety": safety(built, "bm25_synonyms"),
-                                                     "jackknife": jackknife_hits(built, [row for row in rows if row["type"] == "paraphrase"],
-                                                                                 DEFAULT_MIN_COVERAGE)},
-                            "lexicon_entries": len(built.lexicon.entries), "lexicon_status": built.lexicon.status}
+    full = built.lexicon
+    report["B_synonyms"] = {"lexicon_entries": len(full.entries), "lexicon_status": full.status,
+                            "selection": _selection(sweep_synonyms(built, rows)),
+                            "thresholds": threshold_comparison(built, rows, cross_domain, baseline)}
+    built.use_lexicon(full.owner_approved())
+    report["B_owner_approved_only"] = {"lexicon_entries": len(built.lexicon.entries),
+                                       "thresholds": threshold_comparison(built, rows, cross_domain, baseline)}
+    built.use_lexicon(full)
     report["benchmark"] = benchmark(built, rows, cross_domain, {"C": _best(report["rules"], "semantic"),
                                                                 "D": _best(report["rules"], "hybrid_semantic")})
     return report

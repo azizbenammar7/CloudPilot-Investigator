@@ -47,13 +47,13 @@ class Provider:
 class Everything:
     """A gate that admits every chunk, so policy after the gate is what a test sees."""
 
-    def accepts(self, query, position, coverage):
-        return True
+    def for_request(self, query, candidates, eligible):
+        return lambda position, coverage: True
 
 
 class Nothing:
-    def accepts(self, query, position, coverage):
-        return False
+    def for_request(self, query, candidates, eligible):
+        return lambda position, coverage: False
 
 
 def semantic(index, **options):
@@ -204,8 +204,14 @@ def _imports(path):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             yield from (alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            yield node.module
+        elif isinstance(node, ast.ImportFrom):
+            yield from ([node.module] if node.module else [alias.name for alias in node.names])
+
+
+def test_the_import_check_sees_a_relative_import_of_a_banned_name(tmp_path):
+    path = tmp_path / "module.py"
+    path.write_text("from .. import evaluation\n", encoding="utf-8")
+    assert "evaluation" in _imports(path)
 
 
 def test_the_application_never_imports_the_neural_runtime_or_the_evaluation_code():

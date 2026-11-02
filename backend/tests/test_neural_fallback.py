@@ -15,8 +15,8 @@ MISSING = {"semantic": "runtime_missing", "hybrid_semantic": "runtime_missing"}
 
 
 class Open:
-    def accepts(self, query, position, coverage):
-        return True
+    def for_request(self, query, candidates, eligible):
+        return lambda position, coverage: True
 
 
 @pytest.fixture(scope="module")
@@ -84,10 +84,6 @@ def test_a_working_strategy_cannot_also_be_unavailable(books):
         KnowledgeEngine(books, unavailable={"bm25": "runtime_missing"})
 
 
-def test_the_default_strategy_never_falls_back_to_itself(engine):
-    assert "bm25" not in engine.unavailable
-
-
 def test_a_strategy_that_was_never_offered_stays_invalid(engine):
     assert engine.retrieve(ANSWERED, strategy="made_up").failure_category == "invalid_strategy"
 
@@ -125,6 +121,12 @@ def test_the_engine_builder_marks_both_neural_strategies_when_the_model_is_gone(
     engine = neural.neural_engine(books, tmp_path, lambda: (None, "model_unavailable"))
     assert engine.unavailable == {"semantic": "model_unavailable", "hybrid_semantic": "model_unavailable"}
     assert engine.retrieve(ANSWERED, strategy="semantic").fallback_reason == "model_unavailable"
+
+
+def test_a_bad_lexicon_is_not_reported_as_a_model_failure(books, tmp_path, monkeypatch):
+    monkeypatch.setattr(neural.Lexicon, "load", classmethod(lambda cls: (_ for _ in ()).throw(ValueError("bad lexicon"))))
+    with pytest.raises(ValueError, match="lexicon"):
+        neural.neural_engine(books, tmp_path, lambda: (object(), None))
 
 
 def test_every_reason_is_a_telemetry_value():

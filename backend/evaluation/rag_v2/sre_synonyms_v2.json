@@ -1,0 +1,409 @@
+{
+  "version": "sre-synonyms-v2",
+  "status": "owner_reviewed_conditions_unconfirmed",
+  "supersedes": "sre-synonyms-v1",
+  "source_policy": "Owner decisions on v1. Six entries approved as they stood, thirteen removed, eleven conditional. Conditional entries are active only under the rule they carry, and their rules still need the owner's confirmation. Mined from development rows only, so results on those rows are not independent.",
+  "entries": [
+    {
+      "id": "S01",
+      "phrase": "RAM",
+      "expansions": [
+        "memory"
+      ],
+      "categories": [
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0102",
+        "para-03"
+      ],
+      "rationale": "Everyday word for memory.",
+      "review": "owner_approved"
+    },
+    {
+      "id": "S06",
+      "phrase": "hostname",
+      "expansions": [
+        "dns",
+        "resolution"
+      ],
+      "categories": [
+        "dns"
+      ],
+      "evidence": [
+        "q-0035",
+        "para-09"
+      ],
+      "rationale": "A hostname failing is a resolution failure.",
+      "requires_any": [
+        "resolve",
+        "resolution",
+        "lookup",
+        "nxdomain",
+        "servfail"
+      ],
+      "excludes": [
+        "certificate",
+        "cert",
+        "tls",
+        "sni"
+      ],
+      "context_rule": "A hostname only means DNS when the query describes resolving it. A hostname mismatch is a certificate problem.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S07",
+      "phrase": "lapse",
+      "expansions": [
+        "expiry"
+      ],
+      "categories": [
+        "tls-certificate"
+      ],
+      "evidence": [
+        "para-10",
+        "para-20"
+      ],
+      "rationale": "A lapsed certificate has expired.",
+      "review": "owner_approved"
+    },
+    {
+      "id": "S09",
+      "phrase": "https",
+      "expansions": [
+        "tls"
+      ],
+      "categories": [
+        "tls-certificate"
+      ],
+      "evidence": [
+        "para-10"
+      ],
+      "rationale": "HTTPS is the user-facing name for TLS.",
+      "requires_any": [
+        "certificate",
+        "cert",
+        "handshake",
+        "expired",
+        "expiry",
+        "renewal"
+      ],
+      "excludes": [],
+      "context_rule": "HTTPS only means TLS when the query is about the certificate or handshake. An HTTPS 503 is not a TLS fault.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S10",
+      "phrase": "vendor",
+      "expansions": [
+        "provider"
+      ],
+      "categories": [
+        "external-dependency"
+      ],
+      "evidence": [
+        "q-0089",
+        "p-004",
+        "para-13"
+      ],
+      "rationale": "The corpus says provider.",
+      "review": "owner_approved"
+    },
+    {
+      "id": "S11",
+      "phrase": "too many requests",
+      "expansions": [
+        "429",
+        "throttling"
+      ],
+      "categories": [
+        "external-dependency"
+      ],
+      "evidence": [
+        "q-0089"
+      ],
+      "rationale": "The reason phrase of HTTP 429.",
+      "review": "owner_approved"
+    },
+    {
+      "id": "S15",
+      "phrase": "postgres",
+      "expansions": [
+        "database"
+      ],
+      "categories": [
+        "database-saturation"
+      ],
+      "evidence": [
+        "q-0147",
+        "p-022"
+      ],
+      "rationale": "The corpus names the role, not the product.",
+      "review": "owner_approved"
+    },
+    {
+      "id": "S16",
+      "phrase": "wait on each other",
+      "expansions": [
+        "deadlock",
+        "lock"
+      ],
+      "categories": [
+        "database-saturation"
+      ],
+      "evidence": [
+        "q-0147"
+      ],
+      "rationale": "The definition of a deadlock.",
+      "requires_any": [
+        "transaction",
+        "lock",
+        "query",
+        "row",
+        "database",
+        "postgres",
+        "sql"
+      ],
+      "excludes": [],
+      "context_rule": "Mutual waiting is a deadlock only between database work. Services waiting at startup are not.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S18",
+      "phrase": "shipped",
+      "expansions": [
+        "deployment",
+        "release"
+      ],
+      "categories": [
+        "deployment-regression",
+        "timeout-regression"
+      ],
+      "evidence": [
+        "para-05"
+      ],
+      "rationale": "Shipping is releasing.",
+      "requires_any": [
+        "release",
+        "deployment",
+        "version",
+        "build"
+      ],
+      "excludes": [
+        "log",
+        "metric",
+        "order",
+        "package"
+      ],
+      "context_rule": "Shipped means released only beside a release word. Log shipping and parcels are excluded.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S20",
+      "phrase": "cutoff",
+      "expansions": [
+        "timeout",
+        "deadline"
+      ],
+      "categories": [
+        "timeout-regression"
+      ],
+      "evidence": [
+        "q-0144"
+      ],
+      "rationale": "A time cutoff is a timeout.",
+      "requires_any": [
+        "request",
+        "call",
+        "client",
+        "backend",
+        "upstream",
+        "deadline",
+        "latency"
+      ],
+      "excludes": [
+        "date",
+        "billing",
+        "rate",
+        "limit",
+        "quota"
+      ],
+      "context_rule": "A cutoff is a timeout only on a request path. Dates and rate limits are excluded.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S22",
+      "phrase": "key",
+      "expansions": [
+        "secret"
+      ],
+      "categories": [
+        "deployment-regression"
+      ],
+      "evidence": [
+        "q-0081"
+      ],
+      "rationale": "A rotated key is a rotated secret.",
+      "requires_any": [
+        "rotation",
+        "rotated",
+        "rotate"
+      ],
+      "excludes": [
+        "primary",
+        "foreign",
+        "cache"
+      ],
+      "context_rule": "A key is a secret only when it is being rotated. Database and cache keys are excluded.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S23",
+      "phrase": "auth",
+      "expansions": [
+        "credential",
+        "secret"
+      ],
+      "categories": [
+        "deployment-regression"
+      ],
+      "evidence": [
+        "q-0081"
+      ],
+      "rationale": "Authentication failures after rotation point at credentials.",
+      "requires_any": [
+        "rotation",
+        "rotated",
+        "rotate"
+      ],
+      "excludes": [],
+      "context_rule": "Auth failure is a symptom, so it reaches secret guidance only when the query itself reports a rotation. The entry never asserts the cause.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S24",
+      "phrase": "roll back",
+      "expansions": [
+        "rollback"
+      ],
+      "categories": [
+        "deployment-regression",
+        "memory-pressure"
+      ],
+      "evidence": [
+        "q-0126"
+      ],
+      "rationale": "The verb form of the corpus term.",
+      "review": "owner_approved"
+    },
+    {
+      "id": "S25",
+      "phrase": "orchestrator",
+      "expansions": [
+        "kubernetes",
+        "kubelet"
+      ],
+      "categories": [
+        "kubernetes-crashloop"
+      ],
+      "evidence": [
+        "p-014"
+      ],
+      "rationale": "The orchestrator here is Kubernetes.",
+      "requires_any": [
+        "pod",
+        "container",
+        "restart",
+        "startup",
+        "probe",
+        "kubelet"
+      ],
+      "excludes": [
+        "airflow",
+        "workflow",
+        "pipeline",
+        "dag",
+        "job",
+        "terraform"
+      ],
+      "context_rule": "Orchestrator means the container platform only with container or restart words. Workflow orchestrators are excluded.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S26",
+      "phrase": "health check",
+      "expansions": [
+        "probe",
+        "liveness",
+        "readiness"
+      ],
+      "categories": [
+        "kubernetes-crashloop"
+      ],
+      "evidence": [
+        "para-02"
+      ],
+      "rationale": "Health checks are probes in Kubernetes.",
+      "requires_any": [
+        "kill",
+        "restart",
+        "pod",
+        "container",
+        "kubelet"
+      ],
+      "excludes": [
+        "load",
+        "balancer",
+        "alb",
+        "elb",
+        "target"
+      ],
+      "context_rule": "Narrowed from health to the phrase health check, and only when something is being killed or restarted. Load balancer checks are excluded.",
+      "review": "conditional_awaiting_owner_confirmation"
+    },
+    {
+      "id": "S28",
+      "phrase": "dropped",
+      "expansions": [
+        "packet",
+        "loss"
+      ],
+      "categories": [
+        "network"
+      ],
+      "evidence": [
+        "p-026"
+      ],
+      "rationale": "Dropped traffic is packet loss.",
+      "requires_any": [
+        "between",
+        "packet",
+        "subnet",
+        "firewall",
+        "vpc",
+        "zone"
+      ],
+      "excludes": [
+        "table",
+        "column",
+        "database",
+        "message",
+        "queue",
+        "email"
+      ],
+      "context_rule": "Dropped means packet loss only on a network path. Traffic volume falling is not packet loss.",
+      "review": "conditional_awaiting_owner_confirmation"
+    }
+  ],
+  "disabled": [
+    {
+      "id": "S17",
+      "phrase": "push",
+      "expansions": [
+        "deployment",
+        "release"
+      ],
+      "reason": "The release sense cannot be enforced. Stopwords remove 'after the', and generic failure words also follow push notifications, git push and image push."
+    }
+  ]
+}

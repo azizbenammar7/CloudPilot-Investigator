@@ -241,3 +241,26 @@ def test_external_data_is_outside_the_runbook_corpus():
     assert RUNBOOK_DIR.resolve() not in sample.EXTERNAL_DIR.resolve().parents
     assert len(load_corpus()) == 20
     assert all(book.synthetic for book in load_corpus())
+
+
+def test_a_download_is_read_only_up_to_its_listed_size(monkeypatch, tmp_path):
+    asked = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, limit=-1):
+            asked.append(limit)
+            return b"x" * 11
+
+    item = {"source": "kubernetes-docs", "path": "a.md", "size": 10, "stored_as": "k/a.md", "upstream_hash": "0" * 40,
+            "upstream_hash_kind": "git-blob-sha1", "revision": "r", "repository": "x/y", "role": "retrieval_document"}
+    monkeypatch.setattr(sample, "_open", lambda url: Response())
+    monkeypatch.setattr(sample, "_url", lambda item: "https://example.invalid")
+    with pytest.raises(ValueError):
+        sample.fetch([item], tmp_path)
+    assert asked == [11]

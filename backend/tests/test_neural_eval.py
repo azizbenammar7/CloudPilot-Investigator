@@ -120,20 +120,23 @@ class Semantic:
     index = type("Index", (), {"chunks": range(10)})
 
 
+ALL = tuple(range(10))
+
+
 def test_cosine_gate_accepts_at_the_threshold():
-    gate = neural.CosineGate(Semantic(), 0.5)
-    assert gate.accepts("q", 5, 0.0) and not gate.accepts("q", 4, 1.0)
+    accepts = neural.CosineGate(Semantic(), 0.5).for_request("q", ALL, ALL)
+    assert accepts(5, 0.0) and not accepts(4, 1.0)
 
 
 def test_cosine_or_coverage_gate_accepts_either_signal():
-    gate = neural.CosineGate(Semantic(), 0.5, coverage=DEFAULT_MIN_COVERAGE)
-    assert gate.accepts("q", 1, DEFAULT_MIN_COVERAGE) and gate.accepts("q", 6, 0.0) and not gate.accepts("q", 1, 0.1)
+    accepts = neural.CosineGate(Semantic(), 0.5, coverage=DEFAULT_MIN_COVERAGE).for_request("q", ALL, ALL)
+    assert accepts(1, DEFAULT_MIN_COVERAGE) and accepts(6, 0.0) and not accepts(1, 0.1)
 
 
 def test_cosine_gate_scores_a_query_once():
     semantic = Semantic()
-    gate = neural.CosineGate(semantic, 0.5)
-    gate.accepts("q", 1, 0.0), gate.accepts("q", 2, 0.0)
+    accepts = neural.CosineGate(semantic, 0.5).for_request("q", ALL, ALL)
+    accepts(1, 0.0), accepts(2, 0.0)
     assert semantic.calls == 1
 
 
@@ -300,42 +303,44 @@ class Agreement:
         return [(self.lexical_first, 1.0)] if self.lexical_first is not None else []
 
 
+THREE = (0, 1, 2)
+
+
+def agreement(both, threshold, eligible=THREE):
+    return neural.AgreementGate(both, both, threshold).for_request("q", THREE, eligible)
+
+
 def test_agreement_gate_passes_when_both_retrievers_pick_the_same_document():
-    both = Agreement(1)
-    gate = neural.AgreementGate(both, both, (0, 1, 2), 0.55)
-    assert gate.accepts("q", 0, 0.0) and gate.accepts("q", 2, 0.0)
+    accepts = agreement(Agreement(1), 0.55)
+    assert accepts(0, 0.0) and accepts(2, 0.0)
 
 
 def test_agreement_gate_still_applies_cosine_to_each_chunk():
-    both = Agreement(0)
-    assert not neural.AgreementGate(both, both, (0, 1, 2), 0.55).accepts("q", 1, 0.0)
+    assert not agreement(Agreement(0), 0.55)(1, 0.0)
 
 
 def test_agreement_gate_refuses_when_the_documents_differ():
-    both = Agreement(2)
-    assert not neural.AgreementGate(both, both, (0, 1, 2), 0.1).accepts("q", 0, 1.0)
+    assert not agreement(Agreement(2), 0.1)(0, 1.0)
 
 
 def test_agreement_gate_refuses_when_bm25_finds_nothing():
-    both = Agreement(None)
-    assert not neural.AgreementGate(both, both, (0, 1, 2), 0.1).accepts("q", 0, 1.0)
+    assert not agreement(Agreement(None), 0.1)(0, 1.0)
 
 
-def test_agreement_gate_never_reads_a_chunk_policy_removed():
-    both = Agreement(1)
-    gate = neural.AgreementGate(both, both, (1, 2), 0.1)
-    assert not gate.accepts("q", 0, 0.0)
+def test_an_ineligible_chunk_gets_no_vote_on_the_best_document():
+    """Chunk 0 scores highest, but policy cannot return it, so chunk 2 is BGE's real best and BM25 must match that."""
+    assert not agreement(Agreement(1), 0.1, eligible=(1, 2))(1, 0.0)
+    assert agreement(Agreement(2), 0.1, eligible=(1, 2))(2, 0.0)
 
 
 def test_agreement_gate_refuses_when_policy_leaves_no_chunk():
-    both = Agreement(1)
-    assert not neural.AgreementGate(both, both, (), 0.1).accepts("q", 0, 1.0)
+    assert not agreement(Agreement(1), 0.1, eligible=())(0, 1.0)
 
 
 def test_agreement_gate_decides_once_per_question():
     both = Agreement(0)
-    gate = neural.AgreementGate(both, both, (0, 1, 2), 0.1)
-    gate.accepts("q", 0, 0.0), gate.accepts("q", 1, 0.0)
+    accepts = agreement(both, 0.1)
+    accepts(0, 0.0), accepts(1, 0.0)
     assert both.calls == 1
 
 
@@ -391,6 +396,31 @@ def test_the_jackknife_removes_a_rows_own_entry(tmp_path):
     assert built.engine.gate.lexicon is LEXICON and built.hostile.gate.lexicon is LEXICON
 
 
+def test_switching_lexicon_reaches_both_corpora_and_the_gate(tmp_path):
+    books = load_corpus()
+    built = neural.engines(books, Stub(neural.chunk_count(books)), tmp_path, lexicon=LEXICON)
+    other = Lexicon([])
+    built.use_lexicon(other)
+    built.use_synonyms(0.35)
+    assert built.lexicon is other and built.engine.strategies["bm25_synonyms"].lexicon is other
+    assert built.hostile.strategies["bm25_synonyms"].lexicon is other and built.engine.gate.lexicon is other
+    assert built.engine.retrieve("ram", strategy="bm25_synonyms").status == "no_relevant_document"
+
+
+def test_the_threshold_comparison_measures_every_threshold_on_the_same_rows(tmp_path):
+    books = load_corpus()
+    built = neural.engines(books, Stub(neural.chunk_count(books)), tmp_path, lexicon=LEXICON)
+    rows = [row(id="only", query="ram", relevant=["RB-MEM-OOM-001"]),
+            row(id="n", type="near_domain", query="sourdough", relevant=[], answerability="not_answerable")]
+    built.use_coverage(DEFAULT_MIN_COVERAGE)
+    baseline = neural._run(built, rows, "bm25")
+    report = neural.threshold_comparison(built, rows, [], baseline, (0.35, 0.49))
+    assert set(report) == {"0.35", "0.49"}
+    entry = report["0.35"]
+    assert entry["end_to_end"]["paraphrase_hits_at_5"] == 1 and entry["jackknife"] == {"rows": 1, "hits": 0}
+    assert entry["paired_with_A"]["paraphrase"]["better"] == 1 and "conflicts_surfaced" in entry["safety"]
+
+
 def test_the_benchmark_reports_all_six_strategies_on_the_same_rows(tmp_path):
     books = load_corpus()
     built = neural.engines(books, Stub(neural.chunk_count(books)), tmp_path, lexicon=LEXICON)
@@ -415,8 +445,46 @@ def test_the_best_rule_prefers_recall_then_fewer_false_acceptances():
     assert neural._best(rules, "semantic")[0].name == "C_cosine"
 
 
-def test_the_report_states_whether_the_lexicon_was_reviewed():
-    assert Lexicon.load().status in ("pending_owner_review", "owner_reviewed")
+def test_a_changed_cross_domain_split_is_refused(tmp_path, monkeypatch):
+    document = json.loads(neural.sealed.CROSS_DOMAIN_SPLIT.read_text(encoding="utf-8"))
+    swapped = tmp_path / "split.json"
+    swapped.write_text(json.dumps(document | {"dev": document["holdout"], "holdout": document["dev"]}), encoding="utf-8")
+    monkeypatch.setattr(neural.sealed, "CROSS_DOMAIN_SPLIT", swapped)
+    with pytest.raises(ValueError, match="pinned"):
+        neural.load_cross_domain_rows(tmp_path / "unused.json")
+
+
+def test_the_report_cannot_be_mistaken_for_a_performance_claim(tmp_path):
+    books = load_corpus()
+    built = neural.engines(books, Stub(neural.chunk_count(books)), tmp_path)
+    label = neural.provenance(built)
+    assert label["evaluation_status"] == "development_only" and label["performance_claim"] is False
+    assert label["holdout_used"] is False and label["holdout_status"] == "potentially_contaminated"
+    assert label["independent_human_labels"] is False and label["label_source"] == "ai-generated"
+    assert label["model"] == {"model": "stub"} and label["lexicon"]["version"] == "sre-synonyms-v2"
+    assert label["lexicon"]["owner_approved"] == 6 and label["lexicon"]["conditional_unconfirmed"] == 10
+    assert label["dev_sha256"] and label["lexicon"]["sha256"]
+
+
+def test_a_report_refuses_a_corpus_other_than_the_frozen_one(tmp_path, monkeypatch):
+    books = load_corpus()
+    built = neural.engines(books, Stub(neural.chunk_count(books)), tmp_path)
+    monkeypatch.setattr(neural, "corpus_fingerprint", lambda _: "changed")
+    with pytest.raises(ValueError, match="corpus"):
+        neural.provenance(built)
+
+
+def test_abstention_counts_only_rows_that_should_be_refused():
+    partial = row(id="q", type="near_domain", relevant=[], supporting=["S"], answerability="partial")
+    negative = row(id="r", type="near_domain", relevant=[], answerability="not_answerable")
+    summary = neural.pooled(neural.score([partial, negative], [record(["S"]), record([], "no_relevant_document")]))
+    assert summary["negative_abstention_rate"] == 1.0 and summary["abstention_rows"] == 1
+
+
+def test_the_best_rule_survives_when_no_rule_qualifies():
+    rules = {rule.name: {"selected": None} for rule in neural.RULES}
+    rule, threshold = neural._best(rules, "semantic")
+    assert rule.strategy == "semantic" and threshold == neural.THRESHOLDS[-1]
 
 
 def test_every_neural_rule_names_a_neural_strategy():

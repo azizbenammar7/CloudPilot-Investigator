@@ -235,7 +235,7 @@ def fetch(plan: Iterable[Mapping], root: Path = EXTERNAL_DIR) -> list[dict]:
     files = []
     for item in plan:
         with _open(_url(item)) as response:
-            content = response.read()
+            content = response.read(item["size"] + 1)
         files.append({**item, "sha256": store(root, item, content)})
     return files
 

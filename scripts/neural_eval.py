@@ -21,10 +21,12 @@ from app.knowledge.chunking import chunk_runbook  # noqa: E402
 from app.knowledge.corpus import load_corpus  # noqa: E402
 from app.knowledge.engine import DEFAULT_MIN_COVERAGE, KnowledgeEngine  # noqa: E402
 from app.knowledge.index import KnowledgeIndex  # noqa: E402
-from app.knowledge.synonyms import Lexicon, SynonymCoverageGate, SynonymRetriever  # noqa: E402
+from app.knowledge.synonyms import (LEXICON_FILE, LEXICON_V1_FILE, Lexicon, SynonymCoverageGate,  # noqa: E402
+                                    SynonymRetriever)
 from evaluation import embedding_model, neural_eval as neural, sealed_eval as sealed, vector_cache  # noqa: E402
 
-REPORT = ROOT / "artifacts" / "rag-eval" / "neural_dev_report.json"
+REPORTS = ROOT / "artifacts" / "rag-eval"
+LEXICONS = {"v1": LEXICON_V1_FILE, "v2": LEXICON_FILE}
 LATENCY_PASSES = 5
 NEURAL_CONFIGS = ("C", "D")
 
@@ -45,20 +47,21 @@ def cross_domain_text(_: argparse.Namespace) -> int:
     return 0
 
 
-def _built() -> tuple:
+def _built(lexicon: Lexicon) -> tuple:
     from evaluation.onnx_provider import OnnxProvider
     provider = neural.QueryMemo(OnnxProvider())
-    built = neural.engines(load_corpus(), provider, vector_cache.CACHE_DIR, load_corpus(extra_dirs=(rag_eval.ADVERSARIAL_DIR,)))
+    built = neural.engines(load_corpus(), provider, vector_cache.CACHE_DIR, load_corpus(extra_dirs=(rag_eval.ADVERSARIAL_DIR,)), lexicon)
     return provider, built
 
 
-def develop(_: argparse.Namespace) -> int:
-    provider, built = _built()
+def develop(args: argparse.Namespace) -> int:
+    provider, built = _built(Lexicon.load(LEXICONS[args.lexicon]))
     report = neural.develop(built, built._semantic, neural.tuning_rows(), neural.load_cross_domain_rows())
-    report["truncated_texts"] = provider._provider.truncated
-    REPORT.parent.mkdir(parents=True, exist_ok=True)
-    REPORT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"Wrote {REPORT.relative_to(ROOT)}")
+    report["truncated_texts_encoded_this_run"] = provider._provider.truncated
+    path = REPORTS / f"neural_dev_report_{args.lexicon}.json"
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"Wrote {path.relative_to(ROOT)}")
     return 0
 
 
@@ -114,7 +117,9 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("fetch").set_defaults(run=fetch)
     commands.add_parser("cross-domain-text").set_defaults(run=cross_domain_text)
-    commands.add_parser("develop").set_defaults(run=develop)
+    run = commands.add_parser("develop")
+    run.add_argument("--lexicon", choices=sorted(LEXICONS), default="v2")
+    run.set_defaults(run=develop)
     measure = commands.add_parser("resources")
     measure.add_argument("--config", required=True, choices=["A", "B", "C", "D", "E"])
     measure.add_argument("--rule", choices=[rule.name for rule in neural.RULES])
