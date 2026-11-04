@@ -9,7 +9,7 @@ from app.knowledge import synonyms
 from app.knowledge.chunking import chunk_runbook
 from app.knowledge.corpus import load_corpus
 from app.knowledge.engine import DEFAULT_MIN_COVERAGE, CoverageGate, KnowledgeEngine
-from app.knowledge.grounding import grounding_packet, verify_packet
+from app.knowledge.grounding import grounding_packet, citation_errors
 from app.knowledge.index import KnowledgeIndex
 from app.knowledge.retrievers import BM25Retriever
 from app.knowledge.text import tokenize
@@ -146,7 +146,7 @@ def test_results_keep_real_citations_and_report_uncredited_coverage(books, index
     engine = KnowledgeEngine(books, retrievers=(retriever,), gate=synonyms.SynonymCoverageGate(index, lexicon, DEFAULT_MIN_COVERAGE))
     response = engine.retrieve("ram", strategy=retriever.name)
     packet = grounding_packet(response, engine.index)
-    assert response.status == "ok" and verify_packet(packet, engine.index) == []
+    assert response.status == "ok" and citation_errors(packet, engine.index) == []
     assert all(item.query_coverage == 0.0 and item.citation.startswith(f"{item.doc_id}@{item.version}#") for item in response.results)
     assert all(item.score_kind == "bm25_synonyms" for item in response.results)
 

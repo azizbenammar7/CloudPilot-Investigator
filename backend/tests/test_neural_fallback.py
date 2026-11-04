@@ -6,7 +6,7 @@ import pytest
 from app import telemetry
 from app.knowledge.corpus import load_corpus
 from app.knowledge.engine import FALLBACK_REASONS, KnowledgeEngine
-from app.knowledge.grounding import PACKET_KEYS, grounding_packet, verify_packet
+from app.knowledge.grounding import PACKET_KEYS, grounding_packet, citation_errors
 from evaluation import neural_eval as neural
 
 ANSWERED = "DNS resolution failures"
@@ -58,7 +58,7 @@ def test_the_packet_says_it_is_a_fallback_and_stays_non_authorizing(engine):
     assert set(packet) == PACKET_KEYS and packet["strategy"] == "bm25"
     assert packet["fallback"]["requested_strategy"] == "semantic" and packet["fallback"]["reason"] == "runtime_missing"
     assert "lexical" in packet["fallback"]["notice"]
-    assert packet["authorizes_action"] is False and verify_packet(packet, engine.index) == []
+    assert packet["authorizes_action"] is False and citation_errors(packet, engine.index) == []
 
 
 def test_the_packet_schema_names_the_version_that_carries_the_fallback(engine):

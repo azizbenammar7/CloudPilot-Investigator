@@ -7,7 +7,7 @@ from app.knowledge import rag_eval
 from app.knowledge.chunking import chunk_runbook
 from app.knowledge.corpus import load_corpus
 from app.knowledge.engine import DEFAULT_MIN_COVERAGE, Filters
-from app.knowledge.grounding import grounding_packet, verify_packet
+from app.knowledge.grounding import grounding_packet, citation_errors
 from app.knowledge.index import KnowledgeIndex
 from app.knowledge.retrievers import BM25Retriever
 from app.knowledge.synonyms import Lexicon
@@ -136,7 +136,7 @@ def test_every_result_keeps_its_citation_status_and_a_valid_packet(built, strate
         book = built.engine.books[item.doc_id]
         assert item.citation.startswith(f"{item.doc_id}@{book.version}#") and item.status == book.status
     packet = grounding_packet(response, built.engine.index)
-    assert packet["authorizes_action"] is False and verify_packet(packet, built.engine.index) == []
+    assert packet["authorizes_action"] is False and citation_errors(packet, built.engine.index) == []
     assert len(packet["items"]) == len(response.results)
 
 

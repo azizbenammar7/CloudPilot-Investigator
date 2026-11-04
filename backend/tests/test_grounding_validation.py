@@ -14,7 +14,7 @@ from app.knowledge.corpus import load_corpus
 from app.knowledge import grounding
 from app.knowledge.engine import KnowledgeEngine
 from app.knowledge.grounding import (SCHEMA, ITEM_KEYS, PACKET_KEYS, accept_grounding_packet, authenticate_packet,
-                                     grounding_packet, validate_packet, verify_packet)
+                                     grounding_packet, validate_packet, citation_errors)
 
 BACKEND = Path(__file__).resolve().parents[1]
 ADVERSARIAL = BACKEND / "evaluation" / "rag" / "adversarial_runbooks"
@@ -284,14 +284,14 @@ def test_a_valid_citation_without_an_item_is_rejected(engine):
     _, packet = make(engine)
     extra = next(chunk.citation for chunk in engine.index.chunks if chunk.citation not in packet["citations"])
     packet["citations"].append(extra)
-    assert verify_packet(packet, engine.index) == []
+    assert citation_errors(packet, engine.index) == []
     assert "citations_mismatch" in errors(packet, engine)
 
 
 def test_an_item_missing_from_citations_is_rejected(engine):
     _, packet = make(engine)
     packet["citations"].pop()
-    assert verify_packet(packet, engine.index) == []
+    assert citation_errors(packet, engine.index) == []
     assert "citations_mismatch" in errors(packet, engine)
 
 
@@ -533,20 +533,20 @@ def test_seeded_mutation_fuzz_never_raises_and_never_passes_a_changed_security_f
             assert result or authenticate_packet(packet, engine.retrieve("x"), engine)
 
 
-# ---- verify_packet (citation level only) ----------------------------------------------------------------------------
+# ---- citation_errors (citation level only) ----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("packet", [None, [], "abc", {}, {"items": None, "citations": []}, {"items": [], "citations": "abc"},
                                     {"items": {"a": 1}, "citations": []}], ids=repr)
-def test_verify_packet_fails_closed_on_malformed_containers(engine, packet):
-    result = verify_packet(packet, engine.index)
+def test_citation_errors_fails_closed_on_malformed_containers(engine, packet):
+    result = citation_errors(packet, engine.index)
     assert result and all(isinstance(item, str) for item in result)
 
 
-def test_verify_packet_does_not_collapse_equal_but_distinct_values(engine):
+def test_citation_errors_does_not_collapse_equal_but_distinct_values(engine):
     _, packet = make(engine)
     packet["items"] = [1, 1.0, True]
     packet["citations"] = []
-    assert verify_packet(packet, engine.index) == [1, 1.0, True]
+    assert citation_errors(packet, engine.index) == [1, 1.0, True]
 
 
 # ---- Phase 7B boundary contract -------------------------------------------------------------------------------------

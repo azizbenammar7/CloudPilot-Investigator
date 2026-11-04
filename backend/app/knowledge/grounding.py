@@ -43,7 +43,8 @@ class CitationError(ValueError):
 
 
 def resolve_citation(index: KnowledgeIndex, citation: object) -> Chunk:
-    match = _CITATION.fullmatch(citation) if isinstance(citation, str) else None
+    # Exactly str: a subclass can override __eq__/__hash__ and must never pass for an index citation.
+    match = _CITATION.fullmatch(citation) if type(citation) is str else None
     if not match:
         raise CitationError("malformed")
     doc_id, version = match.groups()
@@ -78,14 +79,29 @@ def _same(left: object, right: object) -> bool:
     return left == right
 
 
-def verify_packet(packet: object, index: KnowledgeIndex) -> list:
-    """Citation-level check only. Internal helper: an empty result does not make a packet trustworthy.
+def _identity(value: object):
+    """A hashable key that is equal exactly when `_same` would be for JSON values (1, 1.0 and True stay distinct)."""
+    kind = type(value)
+    if kind is dict:
+        return "dict", frozenset((_identity(key), _identity(item)) for key, item in value.items())
+    if kind in (list, tuple):
+        return kind.__name__, tuple(map(_identity, value))
+    if kind in (str, int, float, bool, type(None)):
+        return kind.__name__, value
+    return "object", id(value)  # not JSON: never merged with anything but itself
 
-    Use `validate_packet` / `accept_grounding_packet` before consuming a packet. A forged packet can hold any JSON
-    value here, so malformed containers are reported as a marker string instead of raising.
+
+def citation_errors(packet: object, index: KnowledgeIndex) -> list:
+    """Citation-level check only, not a trust validator: an empty result does not make a packet trustworthy.
+
+    Internal helper for the retrieval benchmark's citation metric (`rag_eval`). Consumers use `accept_grounding_packet`.
+    Returns the invalid citation values, deduplicated in order. A forged packet can hold any JSON value here, so malformed
+    or oversized containers are reported as a marker string instead of raising.
     """
     if not isinstance(packet, dict) or not isinstance(packet.get("items"), list) or not isinstance(packet.get("citations"), list):
         return ["malformed_packet"]
+    if len(packet["items"]) > MAX_K or len(packet["citations"]) > MAX_K:
+        return ["oversized_packet"]
     invalid = [item.get("citation") if isinstance(item, dict) else item for item in packet["items"]
                if not _item_is_valid(item, index)]
     for citation in packet["citations"]:
@@ -93,8 +109,16 @@ def verify_packet(packet: object, index: KnowledgeIndex) -> list:
             resolve_citation(index, citation)
         except CitationError:
             invalid.append(citation)
-    return [citation for position, citation in enumerate(invalid)
-            if not any(_same(citation, seen) for seen in invalid[:position])]
+    try:
+        seen, unique = set(), []
+        for citation in invalid:
+            key = _identity(citation)
+            if key not in seen:
+                seen.add(key)
+                unique.append(citation)
+        return unique
+    except RecursionError:
+        return ["malformed_packet"]
 
 
 def _status(response: RetrievalResponse) -> str:
@@ -258,10 +282,12 @@ def _check_packet(packet: object, engine, allow_superseded: bool, add) -> None:
             add(f"{name}_container")
     if not (type(items) is list and type(citations) is list and type(packet["conflicts"]) is list):
         return
+    # No retrieval returns more than MAX_K items, so a longer list is rejected before any per-entry work.
+    if len(items) > MAX_K or len(citations) > MAX_K:
+        add("too_many_items" if len(items) > MAX_K else "too_many_citations")
+        return
     chunks = [_check_item(item, engine, add) for item in items]
     valid = [(item, chunk) for item, chunk in zip(items, chunks) if chunk is not None]
-    if len(items) > MAX_K:
-        add("too_many_items")
     if not _same([item.get("citation") if type(item) is dict else None for item in items], citations):
         add("citations_mismatch")
     cited = [chunk.citation for _, chunk in valid]
@@ -311,6 +337,10 @@ def validate_packet(packet: object, engine, *, allow_superseded: bool = False) -
     Superseded items are rejected unless the caller explicitly asked for them.
     """
     found: list[str] = []
+    if type(allow_superseded) is not bool:
+        # A truthy string such as "no" must not admit superseded guidance. Anything but a real bool is refused.
+        found.append("allow_superseded_invalid")
+        allow_superseded = False
     try:
         _check_packet(packet, engine, allow_superseded, found.append)
     except Exception:
@@ -319,7 +349,12 @@ def validate_packet(packet: object, engine, *, allow_superseded: bool = False) -
 
 
 def _rebuild(response: object, engine) -> dict | None:
-    """A private snapshot of the packet the trusted response produces. Nothing outside this module holds a reference."""
+    """A private snapshot of the packet the trusted response produces. Nothing outside this module holds a reference.
+
+    Only the engine's own `RetrievalResponse` type is trusted: a duck-typed object or a subclass is not.
+    """
+    if type(response) is not RetrievalResponse:
+        return None
     try:
         return copy.deepcopy(grounding_packet(response, engine.index))
     except Exception:
