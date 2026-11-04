@@ -59,6 +59,39 @@ def test_only_the_default_lexical_gate_is_accepted():
     RunbookSearch(KnowledgeEngine(books))
 
 
+def test_a_replacement_retriever_named_bm25_is_refused():
+    from app.knowledge.retrievers import BM25Retriever
+    books = load_corpus()
+
+    class Lookalike(BM25Retriever):
+        name = "bm25"
+
+    engine = KnowledgeEngine(books, retrievers=(Lookalike(KnowledgeEngine(books).index),))
+    assert type(engine.strategies["bm25"]) is Lookalike
+    with pytest.raises(ValueError):
+        RunbookSearch(engine)
+
+
+def test_audit_allowlist_accepts_every_value_the_service_can_produce():
+    from app import store
+    for k in range(1, MAX_K + 1):
+        assert dict(store._SEARCH_AUDIT)["k"](k) and dict(store._SEARCH_AUDIT)["citations"](k)
+    assert dict(store._SEARCH_AUDIT)["query_chars"](MAX_QUERY_CHARS + 1)
+    assert all(dict(store._SEARCH_AUDIT)["error"](code) for code in runbook_search.ERRORS)
+    assert all(dict(store._SEARCH_AUDIT)["category"](name) for name in CATEGORIES)
+    for status in ("reference_found", "conflicting_guidance", "no_relevant_document", "invalid_request", "retrieval_failed"):
+        assert dict(store._SEARCH_AUDIT)["status"](status)
+    assert not dict(store._SEARCH_AUDIT)["k"](MAX_K + 1) and not dict(store._SEARCH_AUDIT)["citations"](MAX_K + 1)
+
+
+def test_outcomes_carry_audit_safe_category_and_k(service):
+    assert (service.search("dns", "dns", 2).audit_category, service.search("dns", "dns", 2).audit_k) == ("dns", 2)
+    assert (service.search("dns", None, 3).audit_category, service.search("dns").audit_k) == ("-", 3)
+    bad = service.search("dns", SENTINEL, SENTINEL)
+    assert (bad.audit_category, bad.audit_k) == ("invalid", "-")
+    assert runbook_search.search("dns", ["x"], 2.5).audit_category == "invalid"
+
+
 def test_the_module_cannot_reach_state_policy_or_oauth():
     tree = ast.parse((BACKEND / "app" / "runbook_search.py").read_text())
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}

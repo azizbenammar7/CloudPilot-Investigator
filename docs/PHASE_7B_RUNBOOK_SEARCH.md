@@ -65,7 +65,9 @@ chain nothing (`from None`).
 
 **Annotations** (supported by the installed SDK and checked in tests): `readOnlyHint=true`, `destructiveHint=false`,
 `idempotentHint=true`, `openWorldHint=false`. These are hints to clients. Our server does not enforce anything on
-their basis. The read-only guarantee comes from the code and the tests below.
+their basis. "Read-only" here means read-only with respect to incident, service, proposal, approval, rollback, grant and
+OAuth state: like every other tool call, each search appends one audit row. The read-only guarantee comes from the
+code and the tests below.
 
 **Input schema** (exact, asserted by `test_the_advertised_schema_is_bounded_and_exact`):
 
@@ -213,7 +215,8 @@ and telemetry never triggers a retry of anything.
 - no packet without an audit row;
 - no raw query, document text or citation in audit or exported spans (sentinel tests, unit and E2E);
 - strict, non-echoing argument handling;
-- BM25 at coverage 0.35 is the only reachable strategy (a constructor guard refuses any other gate);
+- BM25 at coverage 0.35 is the only reachable strategy (a constructor guard refuses any other gate, coverage, or a
+  replacement retriever registered under the `bm25` name);
 - forged, duck-typed, foreign-index or superseded responses fail closed;
 - concurrent calls (threads and `asyncio.gather`, in process and over HTTP) equal their serial results and each writes
   one audit row.
@@ -226,6 +229,10 @@ and telemetry never triggers a retry of anything.
 - Retrieval quality is the 7A BM25 baseline (held-out R@5 0.7179); paraphrases can miss.
 - The scanner is evadable (above).
 - Unexpected-argument errors list the argument *names* the caller sent (existing behaviour for all tools).
+- The other 10 tools still use the SDK's pydantic validation, whose error text echoes a rejected value back to the
+  caller. Changing that alters existing tool behaviour, so it is a follow-up, not part of this milestone.
+- The `service_unavailable` refusal carries `index_fingerprint: ""` (no index exists), so unlike the other refusals it
+  does not pass `validate_packet`.
 
 ## 8. End-to-end local test evidence
 

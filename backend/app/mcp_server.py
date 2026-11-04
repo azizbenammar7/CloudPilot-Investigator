@@ -166,12 +166,9 @@ def search_runbooks(ctx: Context, query: Any = None, category: Any = None, k: An
             raise ToolError("Reviewer session is not active") from None
     with telemetry.span("knowledge.runbook.search") as current:
         outcome = runbook_search.search(query, category, k)
-        # Each argument is summarised on its own: only a known category and an in-range integer k are stored.
-        known_category = type(category) is str and category in CATEGORIES
-        valid_k = type(k) is int and 1 <= k <= runbook_search.MAX_K
+        # Only summaries computed by the service are stored; the store re-validates every field against its allowlist.
         fields = {"query_chars": outcome.query_chars, "query_ref": outcome.query_ref,
-                  "category": "-" if category is None else category if known_category else "invalid",
-                  "k": k if valid_k else "-", "status": outcome.status,
+                  "category": outcome.audit_category, "k": outcome.audit_k, "status": outcome.status,
                   "grounding": outcome.grounding, "citations": outcome.citations, "error": outcome.error or "-"}
         telemetry.attribute(current, "grounding_status", outcome.status)
         telemetry.attribute(current, "grounding_outcome", outcome.grounding)

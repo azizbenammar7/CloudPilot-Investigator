@@ -22,6 +22,7 @@ from . import telemetry
 from .knowledge.corpus import CATEGORIES, load_corpus
 from .knowledge.engine import (DEFAULT_MIN_COVERAGE, DEFAULT_STRATEGY, CoverageGate, Filters, KnowledgeEngine,
                                RetrievalResponse)
+from .knowledge.retrievers import BM25Retriever
 from .knowledge.grounding import SCHEMA, SCORE_NOTICE, _GUIDANCE, accept_grounding_packet, grounding_packet
 
 MAX_QUERY_CHARS = 500
@@ -48,6 +49,8 @@ class SearchOutcome:
     citations: int
     query_chars: int          # capped at MAX_QUERY_CHARS + 1
     query_ref: str            # keyed digest, or "-" when the query is unusable
+    audit_category: str       # the exact enum value, "-" when omitted, "invalid" otherwise
+    audit_k: int | str        # the validated integer, or "-"
 
 
 def refusal_packet(status: str, index_fingerprint: str) -> dict:
@@ -78,32 +81,48 @@ def _query_metadata(query: object) -> tuple[int, str]:
     return len(query), digest
 
 
+def _known_category(category: object) -> bool:
+    return type(category) is str and category in CATEGORIES
+
+
+def _valid_k(k: object) -> bool:
+    return type(k) is int and 1 <= k <= MAX_K
+
+
+def _metadata(query: object, category: object, k: object) -> tuple:
+    """Audit-safe summaries of every argument, each judged on its own (one invalid argument never hides another)."""
+    audit_category = "-" if category is None else category if _known_category(category) else "invalid"
+    return (*_query_metadata(query), audit_category, k if _valid_k(k) else "-")
+
+
 def _argument_error(query: object, category: object, k: object) -> str | None:
     if _query_problem(query):
         return "invalid_query"
-    if category is not None and (type(category) is not str or category not in CATEGORIES):
+    if category is not None and not _known_category(category):
         return "invalid_category"
-    if type(k) is not int or not 1 <= k <= MAX_K:
+    if not _valid_k(k):
         return "invalid_k"
     return None
 
 
 class RunbookSearch:
     def __init__(self, engine: KnowledgeEngine):
-        # Only the shipped default: BM25 at coverage 0.35. Experimental gates and strategies cannot be wrapped.
+        # Only the shipped default: BM25 at coverage 0.35. Experimental gates and retrievers cannot be wrapped, including
+        # a replacement registered under the "bm25" name.
         if (type(engine) is not KnowledgeEngine or type(engine.gate) is not CoverageGate
-                or engine.gate.min_coverage != DEFAULT_MIN_COVERAGE or engine.min_coverage != DEFAULT_MIN_COVERAGE):
+                or engine.gate.min_coverage != DEFAULT_MIN_COVERAGE or engine.min_coverage != DEFAULT_MIN_COVERAGE
+                or type(engine.strategies.get(DEFAULT_STRATEGY)) is not BM25Retriever):
             raise ValueError("runbook search requires the default BM25 engine at coverage 0.35")
         self.engine = engine
 
-    def _outcome(self, packet: dict, grounding: str, error: str | None, metadata: tuple[int, str]) -> SearchOutcome:
+    def _outcome(self, packet: dict, grounding: str, error: str | None, metadata: tuple) -> SearchOutcome:
         return SearchOutcome(packet, packet["status"], grounding, error, len(packet["items"]), *metadata)
 
-    def _refuse(self, status: str, grounding: str, error: str, metadata: tuple[int, str]) -> SearchOutcome:
+    def _refuse(self, status: str, grounding: str, error: str, metadata: tuple) -> SearchOutcome:
         return self._outcome(refusal_packet(status, self.engine.index.fingerprint), grounding, error, metadata)
 
     def search(self, query: object, category: object = None, k: object = DEFAULT_K) -> SearchOutcome:
-        metadata = _query_metadata(query)
+        metadata = _metadata(query, category, k)
         error = _argument_error(query, category, k)
         if error:
             return self._refuse("invalid_request", "not_attempted", error, metadata)
@@ -145,6 +164,8 @@ _lock = threading.Lock()
 def default_service() -> RunbookSearch | None:
     """The process-wide service over the shipped corpus, built once. None (and retried next call) if it cannot load."""
     global _default
+    if _default is not None:  # set once; the lock only serialises the first build (or a retry after a failed one)
+        return _default
     with _lock:
         if _default is None:
             try:
@@ -159,8 +180,8 @@ def search(query: object, category: object = None, k: object = DEFAULT_K) -> Sea
     service = default_service()
     if service is None:
         return SearchOutcome(refusal_packet("retrieval_failed", ""), "retrieval_failed", "not_attempted",
-                             "service_unavailable", 0, *_query_metadata(query))
+                             "service_unavailable", 0, *_metadata(query, category, k))
     try:
         return service.search(query, category, k)
     except Exception:
-        return service._refuse("retrieval_failed", "not_attempted", "retrieval_failed", _query_metadata(query))
+        return service._refuse("retrieval_failed", "not_attempted", "retrieval_failed", _metadata(query, category, k))

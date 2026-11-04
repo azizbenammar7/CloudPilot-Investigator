@@ -32,12 +32,12 @@ SENTINEL = "SENTINEL-sk_live_e2e_4b3a2c1d"
 OPERATIONAL_PORT = 8001
 
 
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    assert port != OPERATIONAL_PORT
-    return port
+def bound_socket() -> socket.socket:
+    """Bind first and hand the socket to uvicorn, so no other process can take the port in between."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    assert listener.getsockname()[1] != OPERATIONAL_PORT
+    return listener
 
 
 class Credentials:
@@ -51,7 +51,8 @@ class Credentials:
 
 @pytest.fixture
 def live_server(tmp_path, monkeypatch):
-    port = free_port()
+    listener = bound_socket()
+    port = listener.getsockname()[1]
     creds = Credentials(port)
     monkeypatch.setenv("CLOUDPILOT_DB_PATH", str(tmp_path / "sandbox.sqlite"))
     store.initialize()
@@ -64,7 +65,7 @@ def live_server(tmp_path, monkeypatch):
                           "CLOUDPILOT_MCP_AUTH_DB_PATH": str(tmp_path / "auth.sqlite")})
     server = uvicorn.Server(uvicorn.Config(create_http_app(config), host="127.0.0.1", port=port, log_level="warning",
                                            access_log=False, lifespan="on"))
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
     thread.start()
     deadline = time.monotonic() + 15
     while not server.started:
@@ -75,6 +76,7 @@ def live_server(tmp_path, monkeypatch):
     finally:
         server.should_exit = True
         thread.join(timeout=15)
+        listener.close()
         telemetry.disable_for_tests()
 
 
