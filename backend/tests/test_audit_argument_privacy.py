@@ -188,13 +188,15 @@ def test_digests_are_stable_distinct_and_domain_separated():
     assert store.argument_digest(SENTINEL) == a[2:18]
 
 
-def test_a_row_is_bounded_even_with_maximal_handles_and_caller():
-    """The documented bound (docs/PHASE_7B_RUNBOOK_SEARCH.md section 5): two maximal handles plus a maximal suffix."""
+def test_every_row_is_bounded_even_with_maximal_handles_and_caller():
+    """The documented bound (docs/PHASE_7B_RUNBOOK_SEARCH.md section 5): the longest tool name, two maximal handles and
+    a maximal caller suffix. Found by independent review: assess_remediation, not propose_rollback, is the longest."""
     caller = " ".join(f"{field}={'x' * 64}" for field in ("client", "session", "rpc"))
-    store.record_tool_call("mcp-agent", "propose_rollback", {"incident_id": "y" * 200_000, "target_release": "z" * 200_000},
-                           caller)
-    [row] = tool_rows()
-    assert len(row["detail"]) == 307 and row["detail"].isascii()
+    for tool in LEGACY:
+        store.record_tool_call("mcp-agent", tool, {name: "y" * 200_000 for name in ARGUMENTS[tool]}, caller)
+    lengths = {row["detail"].split(" ", 1)[0]: len(row["detail"]) for row in tool_rows()}
+    assert all(row["detail"].isascii() for row in tool_rows())
+    assert max(lengths.values()) == lengths["assess_remediation"] == 309
 
 
 def test_the_documented_example_handle_is_reproducible():
@@ -254,7 +256,8 @@ def test_every_tool_body_stores_only_the_encoded_form(tool, kind):
 
 
 @pytest.mark.parametrize("tool", LEGACY)
-def test_every_tool_keeps_valid_identifiers_readable_and_results_unchanged(tool):
+def test_every_tool_keeps_valid_identifiers_readable(tool):
+    # Result equality with the pre-#27 code is pinned by test_mcp_error_redaction (valid results vs direct calls).
     values = valid_values(tool)
     invoke(tool, values)
     row = tool_rows()[-1]

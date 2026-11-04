@@ -323,12 +323,28 @@ modified. A redaction script for existing *operational* rows is possible, but it
 never touch submitted evidence.
 
 **Privacy analysis: digest, not confidentiality.** The handle is an *unkeyed*, truncated SHA-256. That is enough for
-non-secret correlation. It keeps the stored row bounded (at most 307 characters: two maximal handles plus a maximal
-caller suffix), single-line ASCII, and unable to forge fields, and an operator can recompute it.
+non-secret correlation. It keeps the stored row bounded (at most 309 characters: the longest tool name, two maximal
+handles and a maximal caller suffix), single-line ASCII, and unable to forge fields, and an operator can recompute it.
 - **It is not confidentiality against guessing.** Anyone holding the audit table, a backup or an export can test
   candidate values. A low-entropy value (an email address, a name, a short password, an internal id) can be confirmed
   or found by dictionary search. Only high-entropy values, such as a random API key of 80 bits or more, are not
-  practically recoverable from a 64-bit handle. The length is recorded on purpose and leaks only the size.
+  practically recoverable from a 64-bit handle.
+- **What the handle adds to guessing** (independent security review):
+  - The exact length narrows a structured guess. For example, a 16-digit card number with a known issuer prefix and
+    checksum leaves about 10^9 candidates.
+  - The domain is a public constant with no per-install salt, so one precomputed dictionary works on every database,
+    and the same value links across deployments.
+  - The domain does not include the argument name, so one value gives the same handle in different fields.
+  - Length buckets, a per-install salt or a keyed HMAC would each reduce this. All are part of the owner decision below.
+- **Grammar-shaped values are stored verbatim**, and so can still carry a small numeric secret:
+  - `INC-[0-9]{1,8}` holds up to 8 digits; `target_release` up to 12;
+  - `proposal_id` holds 40 bits of hex, and `INC-R-…` 32 bits.
+  - Two arguments of `propose_rollback` or `assess_remediation` can together hold about 20 digits, enough for a split
+    card number.
+
+  The grammars from issue #27 were kept so that real identifiers stay readable. A stricter option binds verbatim
+  storage to identifiers that exist server-side (a known incident, deployment version or proposal) and hashes
+  everything else. It needs a database lookup on the audit path, so it is left to the owner decision below.
 - **The keyed alternative.** An HMAC-SHA256 under a server key prevents offline guessing by holders of the database
   who lack the key. Its cost is key lifecycle:
   - the key must live outside the database (in `.env` with the other secrets), never in exports;
@@ -340,7 +356,8 @@ caller suffix), single-line ASCII, and unable to forge fields, and an operator c
   correlation by operators was the stated purpose (issue #27), so this change keeps the unkeyed digest.
 - **Recommendation before public exposure (G2).** If audit databases, backups or evidence bundles may reach anyone who
   should not learn caller-supplied values, the owner should choose either a keyed HMAC with a documented key lifecycle,
-  or to drop the handle and keep only `invalid` plus the length. This is an owner decision; it is not made here.
+  or to drop the handle and keep only `invalid` plus a length bucket. Independently, the owner can choose whether
+  verbatim identifiers must also exist server-side. These are owner decisions; neither is made here.
 
 ## 6. Telemetry
 

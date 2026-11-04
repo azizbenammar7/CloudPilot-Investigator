@@ -22,12 +22,16 @@ def capture(tmp_path, monkeypatch):
 def test_verified_parent_and_identity_but_mcp_run_is_best_effort(capture):
     exporter, path = capture
     store.initialize()
+    # Rows written before issue #27 hold raw argument JSON; the projection must never render any audit detail.
+    with store.conn(write=True) as db:
+        db.execute("INSERT INTO audit(at,actor,action,detail) VALUES (?,?,?,?)", ("2026-10-23T16:35:00Z", "mcp-agent",
+                   "tool_call", 'get_incident {"secret": "SENTINEL-NEVER-RENDER"} client=- session=- rpc=-'))
     run_id = store.reserve_agent_run(None, "investigate")
     with telemetry.span("cominty.chat.invoke", run_id=run_id,
                         database_ref=telemetry.ref(path.resolve())):
         time.sleep(0.002)
     with telemetry.span("mcp.tool.invoke", tool_name="get_incident"):
-        store.record_tool_call("mcp-agent", "get_incident", {"incident_id": "SENTINEL-NEVER-RENDER"})
+        store.record_tool_call("mcp-agent", "get_incident", {"incident_id": "INC-1042"})
     view = trace_correlation.build_projection(exporter.snapshot(), path)
     sdk = next(s for s in view["spans"] if s["name"] == "cominty.chat.invoke")
     mcp = next(s for s in view["spans"] if s["name"] == "mcp.tool.invoke")
@@ -38,7 +42,9 @@ def test_verified_parent_and_identity_but_mcp_run_is_best_effort(capture):
     assert sdk["duration_ms"] >= 2
     assert sdk["end_offset_ms"] - sdk["start_offset_ms"] == pytest.approx(sdk["duration_ms"], abs=.002)
     assert "SENTINEL-NEVER-RENDER" not in json.dumps(view)
-    assert next(a for a in view["audit_events"] if a["action"] == "tool_call")["run_association_source"] == "same_process_span"
+    historical, live = [a for a in view["audit_events"] if a["action"] == "tool_call"]
+    assert historical["run_association_source"] is None and historical["confidence"] == "uncorrelated"
+    assert live["run_association_source"] == "same_process_span"
 
 
 def test_ambiguous_and_missing_audit_identity_are_not_linked(capture):

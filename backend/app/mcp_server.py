@@ -175,7 +175,8 @@ def search_runbooks(ctx: Context, query: Any = None, category: Any = None, k: An
         telemetry.attribute(current, "search_error", outcome.error)
         telemetry.attribute(current, "returned_chunks", outcome.citations)
         try:
-            # Never `_record`: record_tool_call stores raw arguments. This row holds validated metadata only.
+            # Never `_record`: record_tool_call only knows the legacy identifier arguments. This row holds validated
+            # search metadata only.
             audit_id = store.record_runbook_search(ACTOR, fields, _caller(ctx))
         except Exception:
             telemetry.attribute(current, "search_error", "audit_failed")
