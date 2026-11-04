@@ -4,6 +4,7 @@ import copy
 import dataclasses
 import hashlib
 import json
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -366,3 +367,22 @@ def test_parallel_searches_equal_their_serial_results(adversarial_engine):
     with ThreadPoolExecutor(max_workers=32) as pool:
         parallel = list(pool.map(lambda args: service.search(*args).packet, queries))
     assert parallel == serial
+
+
+def test_parallel_searches_share_no_per_request_state_even_when_interleaved(adversarial_engine, monkeypatch):
+    # Thread switches inside one search are rare, so the test above can pass even with module-level per-request state.
+    # Sleeping while the accept span records its outcome, between acceptance and return, forces other searches to run
+    # inside that window.
+    service = RunbookSearch(adversarial_engine)
+    queries = ["DNS resolution failures", "TLS certificate expired", "connection pool", "best sourdough bread"] * 8
+    serial = [service.search(query).packet for query in queries]
+    real = runbook_search.telemetry.attribute
+
+    def slow(current, key, value):
+        if key == "grounding_outcome":
+            time.sleep(0.005)
+        return real(current, key, value)
+
+    monkeypatch.setattr(runbook_search.telemetry, "attribute", slow)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        assert list(pool.map(lambda query: service.search(query).packet, queries)) == serial

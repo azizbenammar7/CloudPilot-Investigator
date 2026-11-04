@@ -3,6 +3,8 @@ import asyncio
 import json
 import re
 import sqlite3
+import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -157,6 +159,28 @@ def test_concurrent_calls_match_serial_results_and_audit_once_each():
 
     assert [packet_of(result) for result in asyncio.run(run_all())] == serial
     assert len(search_rows()) == len(queries)
+
+
+def test_concurrent_calls_each_audit_their_own_metadata(monkeypatch):
+    # Counting rows is not enough: shared per-request state would let one call's row carry another call's metadata.
+    # The sleep sits between building the audit fields and writing the row, so calls interleave there.
+    queries = ["DNS resolution failures", "", "sourdough", "x" * 600, "TLS certificate expired"] * 4
+    expected = Counter((outcome.query_ref, outcome.status, outcome.grounding, outcome.error or "-")
+                       for outcome in map(runbook_search.search, queries))
+    real = telemetry.attribute
+
+    def slow(current, key, value):
+        if key == "grounding_status":
+            time.sleep(0.005)
+        return real(current, key, value)
+
+    monkeypatch.setattr(telemetry, "attribute", slow)
+
+    async def run_all():
+        return await asyncio.gather(*(mcp.call_tool("search_runbooks", {"query": query}) for query in queries))
+
+    asyncio.run(run_all())
+    assert Counter(DETAIL.fullmatch(row["detail"]).group(2, 5, 6, 8) for row in search_rows()) == expected
 
 
 # ---- Audit (T3) ---------------------------------------------------------------------------------------------------

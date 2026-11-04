@@ -59,7 +59,9 @@ fails, the error returned to the caller contains `input_value=...`, and any othe
 `Error executing tool <name>: <text>`. **Decision:** declare the parameters loosely (`Any`, all with defaults) so SDK
 validation can never fail, validate strictly in `runbook_search`, and publish a hand-written bounded schema. Bad input
 becomes a normal `invalid_request` packet that echoes nothing. The two exceptions the tool raises carry fixed text and
-chain nothing (`from None`).
+use `from None`. That clears `__cause__` and suppresses the displayed context, but Python still keeps the original
+exception in `__context__`. Nothing reaches the caller or the log except the fixed text, because the SDK returns and
+logs only `str(exc)` for a `ToolError`.
 
 ## 2. Tool contract
 
@@ -157,8 +159,27 @@ is not active`, and `Runbook search is unavailable: the audit record could not b
      recursion failures.
 4. Superseded documents are never returned (`include_superseded=False` is hard-coded and the validator rejects
    superseded items). Quarantined documents appear only in `withheld_documents`. Declared conflicts are surfaced, never resolved.
-5. Validation proves that the packet is what *this index* returned for *this query*. It does not prove the guidance is
-   correct or applicable, and **it cannot approve an action**: no code path from this tool reaches `assess_rollback`,
+5. **What authentication proves, exactly.** A usable verdict means two things. First, the packet is equal, field by
+   field, to the packet that `grounding_packet` rebuilds from the `RetrievalResponse` object passed as
+   `trusted_response`. Second, that rebuilt packet passes `validate_packet` against the trusted engine: index
+   fingerprint, document records, quarantine and supersession state, and the strategy registry. Neither the packet nor
+   `RetrievalResponse` contains the query, and `accept_grounding_packet` takes no query argument. Authentication
+   therefore binds a packet to a *response*, not to a query. Two differently worded queries whose responses are equal
+   authenticate each other's packets. The check is an in-process equality comparison. It is not a MAC, a signature or
+   any other cryptographic proof. A packet that has left the process (for example, one an agent quotes back) cannot be
+   re-authenticated, because the response object no longer exists.
+
+   In `search_runbooks`, the link from the query to the packet comes from **code structure**, not from authentication.
+   `RunbookSearch.search` passes only the `RetrievalResponse` that its own `engine.retrieve(query, ...)` call returned,
+   in the same call, and keeps no responses between calls. `test_a_relevant_question_returns_the_authenticated_packet`
+   and `test_category_and_k_reach_the_engine_and_strategy_is_fixed` test that path. No runtime check enforces it.
+   In this call the comparison is between a packet and a rebuild from the very response it was built from. Its
+   protective value is therefore that `validate_packet` runs on the snapshot, together with the private deep copy,
+   rather than any proof of which query was answered. A retrieval that ignored the query or the category filter would
+   still produce an accepted packet. Only the retrieval tests and the RAG benchmark guard against that.
+
+   Validation does not prove the guidance is correct or applicable, and **it cannot approve an action**: no code path
+   from this tool reaches `assess_rollback`,
    `propose_rollback`, `decide_proposal`, `execute_approved_rollback`, `record_no_action` or the reviewer grant
    (`test_searches_never_change_incident_proposal_or_rollback_state`, `test_retrieval_failure_never_authorizes_anything`).
 
@@ -189,8 +210,12 @@ principal/run_id: as for other tool calls (reviewer databases carry the columns;
 | `citations` | 0..5 | a count, not the list |
 | caller | existing format | hashed in reviewer mode, as for every tool |
 
-`record_runbook_search` refuses any missing, extra or out-of-allowlist field with `ValueError`; nothing unvalidated is
-written. Not recorded: raw query, document text, titles, citations, prompts, responses, OAuth tokens or secrets.
+`record_runbook_search` refuses any missing, extra or out-of-allowlist field with `ValueError`. Every *search* field
+is validated. The caller suffix is not. It comes from the shared `_caller` helper, unchanged by this phase and used
+by every tool. Outside reviewer mode, that suffix stores the OAuth client id and the caller-supplied JSON-RPC request
+id verbatim, and the SDK accepts any string as an id, including spaces and newlines. An authenticated caller can
+therefore append arbitrary text, including forged `key=value` tokens, after `rpc=` in the row. In reviewer mode every
+caller field is hashed. See section 7. Not recorded: raw query, document text, titles, citations, prompts, responses, OAuth tokens or secrets.
 Storing returned citations for report checking is left to proposal Step 4.
 
 ## 6. Telemetry
@@ -219,7 +244,9 @@ and telemetry never triggers a retry of anything.
   replacement retriever registered under the `bm25` name);
 - forged, duck-typed, foreign-index or superseded responses fail closed;
 - concurrent calls (threads and `asyncio.gather`, in process and over HTTP) equal their serial results and each writes
-  one audit row.
+  one audit row holding its own metadata. Two tests force interleaving by sleeping inside the accept-to-return window
+  and the fields-to-audit window: `test_parallel_searches_share_no_per_request_state_even_when_interleaved` and
+  `test_concurrent_calls_each_audit_their_own_metadata`.
 
 **Limitations:**
 - Hints such as `readOnlyHint` are advisory metadata for clients.
@@ -229,10 +256,28 @@ and telemetry never triggers a retry of anything.
 - Retrieval quality is the 7A BM25 baseline (held-out R@5 0.7179); paraphrases can miss.
 - The scanner is evadable (above).
 - Unexpected-argument errors list the argument *names* the caller sent (existing behaviour for all tools).
+- **Audit caller suffix.** Outside reviewer mode, the JSON-RPC request id is stored unvalidated after `rpc=`
+  (section 5). This is existing behaviour shared by all 11 tools, so it is left as a follow-up: restrict or hash the
+  suffix in `_caller`. Low severity: only an authenticated caller can do it, and the other tools already store up to
+  500 characters of raw arguments.
+- **SDK argument pre-parsing.** `mcp` 2.3.0 runs `FuncMetadata.pre_parse_json` before our validation. It applies to
+  every parameter whose annotation is not `str`, and all three of ours are `Any`. A string argument that parses as
+  JSON `null`, an array or an object is replaced by the parsed value. Strings that parse to a JSON string, number or
+  boolean stay as they are. Consequences, as reproduced:
+  - `category: "null"` becomes `None`. The result is an unfiltered search, audited as `category=-`, exactly like an
+    omitted category. It returns nothing that omitting the filter would not return, and every other check still runs,
+    but it is not the `invalid_category` refusal the advertised schema implies.
+  - `query` or `k` given as `"null"`, `"[...]"` or `"{...}"` is still refused (`invalid_query` / `invalid_k`).
+    The audit then reports the parsed value's metadata, for example `query_chars=0` for `query: "null"`.
+  - `k: "3"` stays a string and is refused.
+
+  No rewrite bypasses validation, reaches retrieval with a wrong type, or echoes input. Low severity, a contract
+  precision issue; a follow-up could disable pre-parsing for this tool.
 - The other 10 tools still use the SDK's pydantic validation, whose error text echoes a rejected value back to the
   caller. Changing that alters existing tool behaviour, so it is a follow-up, not part of this milestone.
 - The `service_unavailable` refusal carries `index_fingerprint: ""` (no index exists), so unlike the other refusals it
-  does not pass `validate_packet`.
+  does not pass `validate_packet`. It still has the refusal's status, guidance and empty lists, and a consumer that
+  validates it gets an error, which is also fail-closed.
 
 ## 8. End-to-end local test evidence
 
@@ -259,6 +304,20 @@ Genuinely exercised over the socket:
 Mutation checks were run by hand and the edits reverted:
 - writing raw arguments to the audit fails the E2E test;
 - returning the unvalidated packet on rejection fails it too.
+
+**Independent mutation review (PR #21, on `c4fabdd`).** 32 single mutants were applied one at a time in a disposable
+clone; each was then restored and the restoration verified. They cover grounding bypass, raw query in the audit,
+dropped query checks, three OAuth checks (bearer, consent token, Host allowlist), audit failure swallowed,
+superseded documents admitted, weakened strategy or gate, shared per-request state, packet tampering after
+acceptance, secret telemetry attributes, and six extras.
+
+- 27 mutants were caught by behavioural assertions.
+- 3 survivors are behaviourally equivalent:
+  - the unreachable `engine.min_coverage` clause;
+  - the redundant final deep copy;
+  - a `query` span attribute the telemetry allowlist drops.
+- 2 survivors were real gaps, both involving shared module-level state under concurrency (one for the packet, one
+  for the audit fields). The two interleaving tests above now catch both.
 
 **Not tested here:**
 - TLS and the Cloudflare tunnel;
