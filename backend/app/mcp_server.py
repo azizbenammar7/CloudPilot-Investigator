@@ -14,8 +14,9 @@ from typing import Any, Literal
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ToolAnnotations
+from pydantic import ValidationError
 from . import runbook_search, store, reviewer_session, telemetry
 from .runbook_search import CATEGORIES  # the knowledge package is reached only through this read-only adapter
 from .mcp_auth import AuthConfig, CloudPilotOAuthProvider, ConfigError, LOOPBACK, SecurityMiddleware, load_config
@@ -23,6 +24,7 @@ from .mcp_auth import AuthConfig, CloudPilotOAuthProvider, ConfigError, LOOPBACK
 # The MCP protocol does not tell us who the caller is; "mcp-agent" records that the call
 # arrived through this server, not a claim that Cominty specifically made it.
 ACTOR = "mcp-agent"
+logger = logging.getLogger(__name__)
 
 
 def _caller(ctx: Context) -> str:
@@ -191,18 +193,52 @@ INPUT_SCHEMAS = {"search_runbooks": SEARCH_INPUT_SCHEMA}
 
 
 class StrictMCPServer(MCPServer):
+    """Every refusal before dispatch (issue #23) is one of three fixed templates built only from server-side names:
+         Unknown tool
+         Unexpected arguments for <tool>; accepted arguments: <declared names>
+         Invalid arguments for <tool>[: <declared names>]
+    The SDK's own texts are never passed on: `Unknown tool: <requested name>` and pydantic's `input_value=<value>`
+    (for a missing argument, the whole argument object) both copy caller data into the result. Each refusal writes one
+    allowlisted `tool_call_rejected` audit row; if that write fails the call is still refused and never dispatched."""
+
     async def call_tool(self, name, arguments, context=None):
         with telemetry.span("mcp.tool.invoke", tool_name=name) as current:
-            tool = self._tool_manager.get_tool(name)
-            if tool and isinstance(arguments, dict):
-                unexpected = set(arguments) - set(tool.parameters.get("properties", {}))
-                if unexpected:
-                    raise ToolError(f"Unexpected arguments for {name}: {', '.join(sorted(unexpected))}")
-            result = await super().call_tool(name, arguments, context)
+            tool = self._tool_manager.get_tool(name) if type(name) is str else None
+            if tool is None:
+                self._reject(context, None, "unknown_tool", (), current)
+                raise ToolError("Unknown tool")
+            declared = tool.parameters.get("properties", {})
+            if not isinstance(arguments, dict):  # only in-process callers can get here; the wire layer refuses it
+                self._reject(context, name, "invalid_arguments", (), current)
+                raise ToolError(f"Invalid arguments for {name}")
+            if set(arguments) - set(declared):
+                self._reject(context, name, "unexpected_arguments", (), current)
+                raise ToolError(f"Unexpected arguments for {name}; accepted arguments: {', '.join(sorted(declared)) or 'none'}")
+            try:
+                result = await super().call_tool(name, arguments, context)
+            except ToolError as error:
+                # Only argument validation raises a plain ToolError caused by a ValidationError, before the body runs.
+                # A body crash is an UnexpectedToolError (possibly also caused by a ValidationError): not a rejection.
+                if isinstance(error, UnexpectedToolError) or not isinstance(error.__cause__, ValidationError):
+                    raise
+                fields = tuple(sorted({str(err["loc"][0]) for err in error.__cause__.errors()
+                                       if err.get("loc") and err["loc"][0] in declared}))
+                self._reject(context, name, "invalid_arguments", fields, current)
+                raise ToolError(f"Invalid arguments for {name}" + (f": {', '.join(fields)}" if fields else "")) from None
             telemetry.attribute(current, "outcome", "error" if result.is_error else "ok")
             if result.is_error:
                 telemetry.mark_error(current)
             return result
+
+    @staticmethod
+    def _reject(context, tool, reason, fields, current):
+        telemetry.attribute(current, "outcome", "rejected")
+        telemetry.mark_error(current)
+        try:
+            store.record_tool_rejection(ACTOR, tool, reason, fields, _caller(context) if context is not None else store.NO_CALLER)
+        except Exception:
+            # Fixed text only: the exception may carry caller data. The caller still gets the same refusal.
+            logger.warning("MCP tool-call rejection could not be audited")
 
 
 def build_server(auth: AuthConfig | None = None) -> MCPServer:

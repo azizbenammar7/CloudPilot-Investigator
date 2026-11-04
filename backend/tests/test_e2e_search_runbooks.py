@@ -230,7 +230,10 @@ def test_valid_and_fail_closed_searches_over_oauth(live_server, monkeypatch):
 
     # Read-only: nothing but audit rows changed.
     assert store.get_service()["status"] == "degraded" and store.get_proposals() == []
-    assert {row["action"] for row in store.audit_log()} <= {"incident_seeded", "tool_call"}
+    assert {row["action"] for row in store.audit_log()} <= {"incident_seeded", "tool_call", "tool_call_rejected"}
+    # The unexpected-argument call is refused before dispatch and leaves one allowlisted row (issue #23), no names.
+    [refusal] = [row for row in store.audit_log() if row["action"] == "tool_call_rejected"]
+    assert refusal["detail"].startswith("search_runbooks reason=unexpected_arguments fields=- client=")
 
 
 def test_unauthenticated_and_forged_bearer_calls_are_refused(live_server):
