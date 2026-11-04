@@ -71,7 +71,7 @@ one of three fixed templates. The templates are built only from registered tool 
 | --- | --- | --- |
 | unknown tool | `Unknown tool` | `Unknown tool: <requested name>` |
 | argument not in the schema | `Unexpected arguments for <tool>; accepted arguments: <declared names>` | `…: <the caller's keys>` |
-| SDK validation (type, missing, literal) | `Invalid arguments for <tool>: <declared names, sorted>` | pydantic text with `input_value=…`, which for a missing argument is the **whole** argument object |
+| SDK validation (type, missing, literal) | `Invalid arguments for <tool>: <declared names, sorted>`, or `Invalid arguments for <tool>` when no declared name applies (non-object arguments in-process, model-level errors) | pydantic text with `input_value=…`, which for a missing argument is the **whole** argument object |
 
 A plain `ToolError` whose `__cause__` is a pydantic `ValidationError` can only come from argument validation, before
 the body runs. The SDK wraps a crash *inside* the body as `UnexpectedToolError` (generic text), even when that crash is
@@ -82,10 +82,16 @@ Each refusal writes one `tool_call_rejected` audit row through `store.record_too
 - The tool is `-` for an unknown tool, because the requested name is caller text and is never stored.
 - `fields` lists only declared names. Values and unexpected names are never stored.
 - The store refuses anything outside this allowlist.
+- The SQLite write runs in a worker thread (`anyio.to_thread`), like tool bodies, so a refusal never blocks the event
+  loop while it waits for the write lock.
 - If the row cannot be written, the call is still refused with the same text, and is never dispatched. The server logs
   a fixed warning (`MCP tool-call rejection could not be audited`).
 - Non-object `arguments` and non-string `name` never reach this code over HTTP: the SDK refuses them with JSON-RPC
   `-32602 Invalid request parameters`.
+- Not covered, because the SDK transport answers before any tool code runs: a non-object `params`, or a JSON-RPC batch
+  array. The SDK replies `-32602 Validation error: …` with pydantic text that includes the caller's input. It goes
+  back to the sender only: it is not logged, no tool runs, no state changes and no audit row is written. This is
+  pre-existing SDK behaviour (`streamable_http.py`, `mcp` 2.3.0). A guard in `SecurityMiddleware` is a follow-up.
 
 `search_runbooks` is unchanged. Its loose parameters never fail SDK validation; only its unexpected-argument text now
 uses the template.
@@ -291,8 +297,13 @@ and telemetry never triggers a retry of anything.
 - The scanner is evadable (above).
 - **Rejected-argument echo (resolved by issue #23).** Unexpected-argument errors no longer list the caller's keys.
   SDK validation errors for the 10 legacy tools no longer carry `input_value`. See the ADR-7B-2 addendum.
-  Residual (Low, server-local): before our code runs, the SDK itself logs `Tool %r failed: %r` at INFO with the
-  *requested* name of an unknown tool. `%r` keeps it on one line. A test pins this so an SDK change is noticed.
+  Residuals (Low):
+  - After our refusal is raised, the SDK's `_handle_call_tool` logs `Tool %r failed: %r` at INFO with the *requested*
+    name of an unknown tool. This is a server-local log. `%r` keeps it on one line, but its length is unbounded: there
+    is no request-body cap. Raising is kept so in-process callers still get the SDK's `ToolError` contract. A test pins
+    this, so an SDK change is noticed.
+  - Over HTTP, a non-object `params` or a batch array is answered by the SDK transport with its input echoed to the
+    sender (see the ADR-7B-2 addendum).
 - **Audit caller suffix (resolved by issue #22).** Until #22, the JSON-RPC request id was stored unvalidated after
   `rpc=` outside reviewer mode. All three caller fields are now encoded and validated at the store boundary for all
   11 tools (section 5). Still open and out of scope for #22: the 10 legacy tools store up to 500 characters of their

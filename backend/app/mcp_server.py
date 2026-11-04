@@ -11,6 +11,7 @@ import sys
 import time
 from typing import Any, Literal
 
+import anyio
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
@@ -205,14 +206,14 @@ class StrictMCPServer(MCPServer):
         with telemetry.span("mcp.tool.invoke", tool_name=name) as current:
             tool = self._tool_manager.get_tool(name) if type(name) is str else None
             if tool is None:
-                self._reject(context, None, "unknown_tool", (), current)
+                await self._reject(context, None, "unknown_tool", (), current)
                 raise ToolError("Unknown tool")
             declared = tool.parameters.get("properties", {})
             if not isinstance(arguments, dict):  # only in-process callers can get here; the wire layer refuses it
-                self._reject(context, name, "invalid_arguments", (), current)
+                await self._reject(context, name, "invalid_arguments", (), current)
                 raise ToolError(f"Invalid arguments for {name}")
             if set(arguments) - set(declared):
-                self._reject(context, name, "unexpected_arguments", (), current)
+                await self._reject(context, name, "unexpected_arguments", (), current)
                 raise ToolError(f"Unexpected arguments for {name}; accepted arguments: {', '.join(sorted(declared)) or 'none'}")
             try:
                 result = await super().call_tool(name, arguments, context)
@@ -223,7 +224,7 @@ class StrictMCPServer(MCPServer):
                     raise
                 fields = tuple(sorted({str(err["loc"][0]) for err in error.__cause__.errors()
                                        if err.get("loc") and err["loc"][0] in declared}))
-                self._reject(context, name, "invalid_arguments", fields, current)
+                await self._reject(context, name, "invalid_arguments", fields, current)
                 raise ToolError(f"Invalid arguments for {name}" + (f": {', '.join(fields)}" if fields else "")) from None
             telemetry.attribute(current, "outcome", "error" if result.is_error else "ok")
             if result.is_error:
@@ -231,11 +232,14 @@ class StrictMCPServer(MCPServer):
             return result
 
     @staticmethod
-    def _reject(context, tool, reason, fields, current):
+    async def _reject(context, tool, reason, fields, current):
         telemetry.attribute(current, "outcome", "rejected")
         telemetry.mark_error(current)
         try:
-            store.record_tool_rejection(ACTOR, tool, reason, fields, _caller(context) if context is not None else store.NO_CALLER)
+            # The caller suffix needs this request's context, so it is read here; the SQLite write (which may wait up
+            # to 15 s for the write lock) runs in a worker thread, like tool bodies, never on the event loop.
+            caller = _caller(context) if context is not None else store.NO_CALLER
+            await anyio.to_thread.run_sync(store.record_tool_rejection, ACTOR, tool, reason, fields, caller)
         except Exception:
             # Fixed text only: the exception may carry caller data. The caller still gets the same refusal.
             logger.warning("MCP tool-call rejection could not be audited")

@@ -396,8 +396,8 @@ def test_official_client_sees_fixed_rejections_and_valid_calls_still_work(live_s
 # ---- documented residual: the SDK logs the requested name of an unknown tool ----------------------------------------
 
 def test_unknown_tool_name_reaches_only_one_repr_quoted_sdk_log_line(client, caplog):
-    """`MCPServer._handle_call_tool` (mcp 2.3.0, private) logs `Tool %r failed: %r` at INFO with the *requested* name
-    before our code can intervene. The result and the audit stay clean (above); this pins that the server-local log
+    """After our refusal is raised, `MCPServer._handle_call_tool` (mcp 2.3.0, private) logs `Tool %r failed: %r` at
+    INFO with the *requested* name. The result and the audit stay clean (above); this pins that the server-local log
     line is the only copy and that %r keeps it on one line, so an SDK change is noticed. Not an argument value."""
     headers = mcp_session(client, tokens(client)["access_token"])
     with caplog.at_level(logging.INFO):
@@ -405,3 +405,43 @@ def test_unknown_tool_name_reaches_only_one_repr_quoted_sdk_log_line(client, cap
     carrying = [record for record in caplog.records if SECRET in record.getMessage()]
     assert [(record.name, record.levelno) for record in carrying] == [("mcp.server.mcpserver.server", logging.INFO)]
     assert "\n" not in carrying[0].getMessage() and carrying[0].getMessage().endswith("failed: 'Unknown tool'")
+
+
+# ---- the rejection audit write never runs on the event loop (review L1) -------------------------------------------
+
+def test_rejection_audit_write_runs_off_the_event_loop(monkeypatch):
+    """`call_tool` is async and SQLite writes can wait up to 15 s for the write lock (BEGIN IMMEDIATE). The rejection
+    row must be written in a worker thread, like tool bodies, so one refused call cannot stall every MCP session."""
+    import threading
+
+    seen = []
+    real = store.record_tool_rejection
+
+    def spy(*args, **kwargs):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "record_tool_rejection", spy)
+    for name, arguments in (("get_incident", {"incident_id": [SECRET]}), ("get_incident", {SECRET: 1}), (SECRET, {})):
+        rejected_in_process(name, arguments)
+    assert seen == [False, False, False]  # asyncio.run drives the loop on the main thread
+    assert len(rows("tool_call_rejected")) == 3
+
+
+def test_a_validation_location_outside_the_schema_is_never_named(monkeypatch):
+    """Defence in depth (security review, surviving mutant): only declared argument names may appear in the message or
+    the audit row, even if a validator reports an error under another location."""
+    from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
+
+    class Undeclared(BaseModel):
+        fake_secret_7f3a_field: int
+
+    def failing(_self, _arguments):
+        Undeclared(fake_secret_7f3a_field="not an int")
+
+    monkeypatch.setattr(FuncMetadata, "validate_arguments", failing)
+    message = rejected_in_process("get_incident", {"incident_id": "INC-1042"})
+    assert message == "Invalid arguments for get_incident"
+    [row] = rows("tool_call_rejected")
+    assert row["detail"] == "get_incident reason=invalid_arguments fields=- client=- session=- rpc=-"
+    assert "fake_secret" not in json.dumps(rows())
