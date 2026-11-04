@@ -208,14 +208,21 @@ principal/run_id: as for other tool calls (reviewer databases carry the columns;
 | `k` | 1..5 or `-` | |
 | `status`, `grounding`, `error` | fixed enums | `error` ∈ `invalid_query`, `invalid_category`, `invalid_k`, `invalid_filter`, `retrieval_failed`, `grounding_rejected`, `service_unavailable` |
 | `citations` | 0..5 | a count, not the list |
-| caller | existing format | hashed in reviewer mode, as for every tool |
+| caller | `client=<f> session=<f> rpc=<f>` | encoded by `store.caller_suffix` for every tool (issue #22, below); hashed in reviewer mode |
 
 `record_runbook_search` refuses any missing, extra or out-of-allowlist field with `ValueError`. Every *search* field
-is validated. The caller suffix is not. It comes from the shared `_caller` helper, unchanged by this phase and used
-by every tool. Outside reviewer mode, that suffix stores the OAuth client id and the caller-supplied JSON-RPC request
-id verbatim, and the SDK accepts any string as an id, including spaces and newlines. An authenticated caller can
-therefore append arbitrary text, including forged `key=value` tokens, after `rpc=` in the row. In reviewer mode every
-caller field is hashed. See section 7. Not recorded: raw query, document text, titles, citations, prompts, responses, OAuth tokens or secrets.
+is validated, and so is the caller suffix (issue #22, fixed after this phase). The suffix comes from the shared
+`_caller` helper used by every tool, which passes the OAuth client id, the first 8 characters of the MCP session header
+and the JSON-RPC request id to `store.caller_suffix`. Each field `<f>` is exactly one of: `-` (absent);
+`[A-Za-z0-9._-]{1,64}` written as sent, so integer and simple ids still match transport logs; or `h:<16 hex>` for
+anything else, where the hex is the first 16 characters of SHA-256 over `cloudpilot.audit.caller.v1\x00` followed by
+the raw value in UTF-8 (lone surrogates passed through). The server does not log request ids, so an operator
+recomputes the digest from a client-side or proxy log of the request to find the row. The session field covers only
+the first 8 characters of the header (the SDK issues hex session ids and rejects unknown ones, so in practice it stays
+verbatim). A literal `-` and anything containing `:` are always hashed, so a caller cannot claim "absent" or forge a
+digest. Reviewer mode keeps its earlier format (a bare 16-hex SHA-256 prefix per present field). `record_tool_call`
+and `record_runbook_search` both refuse, with the fixed message `Invalid audit caller` and without writing, any
+suffix that does not fully match `client=F session=F rpc=F` with those field rules. Not recorded: raw query, document text, titles, citations, prompts, responses, OAuth tokens or secrets.
 Storing returned citations for report checking is left to proposal Step 4.
 
 ## 6. Telemetry
@@ -256,10 +263,12 @@ and telemetry never triggers a retry of anything.
 - Retrieval quality is the 7A BM25 baseline (held-out R@5 0.7179); paraphrases can miss.
 - The scanner is evadable (above).
 - Unexpected-argument errors list the argument *names* the caller sent (existing behaviour for all tools).
-- **Audit caller suffix.** Outside reviewer mode, the JSON-RPC request id is stored unvalidated after `rpc=`
-  (section 5). This is existing behaviour shared by all 11 tools, so it is left as a follow-up: restrict or hash the
-  suffix in `_caller`. Low severity: only an authenticated caller can do it, and the other tools already store up to
-  500 characters of raw arguments.
+- **Audit caller suffix (resolved by issue #22).** Until #22, the JSON-RPC request id was stored unvalidated after
+  `rpc=` outside reviewer mode. All three caller fields are now encoded and validated at the store boundary for all
+  11 tools (section 5). Still open and out of scope for #22: the 10 legacy tools store up to 500 characters of their
+  raw arguments as JSON in `detail`. JSON escaping keeps that single-line, and the caller suffix is always the last
+  three tokens, but argument text can still *contain* strings that look like `key=value` fields. Parse the suffix
+  from the end of `detail`, never by searching for the first `client=`.
 - **SDK argument pre-parsing.** `mcp` 2.3.0 runs `FuncMetadata.pre_parse_json` before our validation. It applies to
   every parameter whose annotation is not `str`, and all three of ours are `Any`. A string argument that parses as
   JSON `null`, an array or an object is replaced by the parsed value. Strings that parse to a JSON string, number or

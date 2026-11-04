@@ -5,7 +5,6 @@ Run: python -m app.mcp_server --env-file ../.env
   .env.example and only binds a loopback address: the HTTPS tunnel (scripts/mcp_tunnel.sh) is the sole ingress.
 """
 import copy
-import hashlib
 import logging
 import os
 import sys
@@ -29,17 +28,15 @@ ACTOR = "mcp-agent"
 def _caller(ctx: Context) -> str:
     """OAuth client id (from the validated bearer token), the first 8 characters of the MCP session id
     (the transport rejects unknown sessions; the prefix matches "Created new transport" log lines) and the
-    JSON-RPC request id. Tokens are never read here. In-process calls have no transport: all fields are "-"."""
+    JSON-RPC request id. Tokens are never read here. In-process calls have no transport: all fields are "-".
+    All three are caller-influenced, so store.caller_suffix encodes them (issue #22); reviewer mode hashes them."""
     token = get_access_token()
     try:
-        session, rpc = (ctx.headers or {}).get("mcp-session-id", "-")[:8], ctx.request_id
+        session, rpc = (ctx.headers or {}).get("mcp-session-id"), ctx.request_id
     except ValueError:  # Context is not available outside of a request
-        session, rpc = "-", "-"
-    if reviewer_session.enabled():
-        # Request IDs and client IDs are untrusted input. Hash before persisting them in the audit.
-        digest = lambda value: hashlib.sha256(str(value).encode()).hexdigest()[:16] if value != "-" else "-"
-        return f"client={digest(token.client_id if token else '-')} session={digest(session)} rpc={digest(rpc)}"
-    return f"client={token.client_id if token else '-'} session={session} rpc={rpc}"
+        session, rpc = None, None
+    return store.caller_suffix(token.client_id if token else None, session[:8] if session is not None else None, rpc,
+                               hashed=reviewer_session.enabled())
 
 
 def _record(ctx: Context, tool: str, **arguments):

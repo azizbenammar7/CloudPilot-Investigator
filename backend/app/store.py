@@ -1,4 +1,5 @@
 """Small deterministic incident sandbox: NOT a real production cloud."""
+import hashlib
 import json
 import os
 import sqlite3
@@ -343,9 +344,67 @@ def audit_page(before_id: int | None = None, limit: int = 100) -> list[dict]:
                  (before_id, before_id, limit))
 
 
-def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = "client=- session=- rpc=-"):
+# ---- Caller suffix (issue #22) -----------------------------------------------------------------------------------
+# Every MCP audit row ends with `client=<f> session=<f> rpc=<f>`. All three values are caller-influenced (the JSON-RPC
+# request id is whatever string or integer the client sent), so none is ever written verbatim unless it is a short,
+# structurally inert token. Each field is exactly one of:
+#   "-"              the value is absent (in-process call, no token, no session header);
+#   [A-Za-z0-9._-]   1-64 characters, written as sent, so integer and simple ids still match client or proxy logs;
+#   "h:<16 hex>"     anything else: caller_digest(raw). ":" never appears verbatim, so a digest cannot be forged,
+#                    and a literal "-" is hashed, so a caller cannot claim to be "absent".
+# Reviewer mode keeps its earlier format: every present value is a bare 16-hex SHA-256 prefix.
+# Reading rows: the suffix is the LAST three space-separated tokens of `detail`; use CALLER_PATTERN.fullmatch on those.
+# Never CALLER_PATTERN.search(detail): legacy rows store raw argument JSON first, which may contain lookalike text.
+NO_CALLER = "client=- session=- rpc=-"
+_CALLER_VERBATIM = r"[A-Za-z0-9._-]{1,64}"  # one definition: the encoder and the validator must never drift apart
+_CALLER_TOKEN = re.compile(_CALLER_VERBATIM)
+_CALLER_FIELD = rf"(?:-|h:[0-9a-f]{{16}}|{_CALLER_VERBATIM})"
+CALLER_PATTERN = re.compile(rf"client={_CALLER_FIELD} session={_CALLER_FIELD} rpc={_CALLER_FIELD}")
+_CALLER_DOMAIN = b"cloudpilot.audit.caller.v1\x00"
+
+
+def _utf8(value: str) -> bytes:
+    # A JSON string can carry a lone surrogate ("\ud800"); hashing must not fail on it.
+    return value.encode("utf-8", "surrogatepass")
+
+
+def caller_digest(raw: str) -> str:
+    """16 hex characters identifying a raw caller value. Unkeyed on purpose: an operator holding a client-side or
+    proxy log of the request recomputes it to find the matching audit row. A correlation handle, not a secret."""
+    return hashlib.sha256(_CALLER_DOMAIN + _utf8(raw)).hexdigest()[:16]
+
+
+def _caller_field(value, hashed: bool) -> str:
+    if value is None:
+        return "-"
+    raw = value if type(value) is str else str(value)
+    if hashed:
+        return hashlib.sha256(_utf8(raw)).hexdigest()[:16]
+    if raw != "-" and _CALLER_TOKEN.fullmatch(raw):
+        return raw
+    return "h:" + caller_digest(raw)
+
+
+def caller_suffix(client_id, session_id, request_id, *, hashed: bool = False) -> str:
+    """The only constructor of an MCP audit caller suffix. Pass a string, or None for an absent value (the SDK's
+    `Context.request_id` is already a string). Never raises for a string, including lone surrogates, so an unusual
+    request id cannot make a tool call fail."""
+    return (f"client={_caller_field(client_id, hashed)} session={_caller_field(session_id, hashed)} "
+            f"rpc={_caller_field(request_id, hashed)}")
+
+
+def _checked_caller(caller) -> str:
+    """Last line of defence at the store boundary: a suffix that was not built by caller_suffix is refused, and the
+    refusal never echoes it."""
+    if type(caller) is not str or not CALLER_PATTERN.fullmatch(caller):
+        raise ValueError("Invalid audit caller")
+    return caller
+
+
+def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = NO_CALLER):
     """Server-side evidence that a tool was really invoked, independent of any agent trace.
     `caller` correlates the row with the OAuth client and MCP session; it must never contain credentials."""
+    caller = _checked_caller(caller)
     initialize()
     with conn(write=True) as db:
         active = db.execute("SELECT id FROM agent_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
@@ -370,11 +429,12 @@ _SEARCH_AUDIT = (
 )
 
 
-def record_runbook_search(actor: str, fields: dict, caller: str = "client=- session=- rpc=-") -> int:
+def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER) -> int:
     """The `search_runbooks` audit row. Unlike record_tool_call it never stores arguments: only fixed, validated
     metadata (no query text, no document text, no citations). Anything outside the allowlist is refused, not stored."""
     if set(fields) != {name for name, _ in _SEARCH_AUDIT} or not all(check(fields[name]) for name, check in _SEARCH_AUDIT):
         raise ValueError("Invalid runbook search audit fields")
+    caller = _checked_caller(caller)
     detail = "search_runbooks " + " ".join(f"{name}={fields[name]}" for name, _ in _SEARCH_AUDIT) + f" {caller}"
     initialize()
     with conn(write=True) as db:
