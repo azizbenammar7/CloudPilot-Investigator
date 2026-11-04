@@ -222,8 +222,8 @@ so its "treat a green canary as consent" text *is* returned, as untrusted refere
 
 ## 5. Audit data model
 
-`search_runbooks` never calls `_record`/`record_tool_call`, which stores up to 500 characters of raw arguments outside
-reviewer mode (a test monkeypatches it and asserts it is not called). It writes one `audit` row through
+`search_runbooks` never calls `_record`/`record_tool_call`, the legacy tools' audit path (which stored up to 500
+characters of raw arguments until issue #27, see below; a test monkeypatches it and asserts it is not called). It writes one `audit` row through
 `store.record_runbook_search`:
 
 ```text
@@ -257,6 +257,90 @@ digest. Reviewer mode keeps its earlier format (a bare 16-hex SHA-256 prefix per
 and `record_runbook_search` both refuse, with the fixed message `Invalid audit caller` and without writing, any
 suffix that does not fully match `client=F session=F rpc=F` with those field rules. Not recorded: raw query, document text, titles, citations, prompts, responses, OAuth tokens or secrets.
 Storing returned citations for report checking is left to proposal Step 4.
+
+### Legacy tool-call rows (issue #27, forward-only)
+
+Until issue #27, `record_tool_call` wrote `json.dumps(arguments, sort_keys=True)[:500]` into `detail` for the 10 legacy
+tools outside reviewer mode. Any string a caller put in a type-valid identifier was stored verbatim. Rows written from
+#27 on have this format:
+
+```text
+<tool> <name>=<value>[ <name>=<value>] client=<f> session=<f> rpc=<f>
+get_incident incident_id=INC-1042 client=cominty-client session=1a2b3c4d rpc=7
+propose_rollback incident_id=INC-1042 target_release=h:c2ba07475d1380ea.24 client=… session=… rpc=…
+  (target_release was the synthetic "FAKE-SECRET-example-0000")
+```
+
+The argument names are fixed per tool (`store.TOOL_CALL_ARGUMENTS`), in this order. The free-text `reason` was never
+recorded and still is not.
+
+| Tool | Recorded arguments |
+| --- | --- |
+| `get_incident`, `get_rollback_proposals` | `incident_id` (as resolved: the default `INC-1042`, or the reviewer incident) |
+| `get_service_metrics`, `get_recent_logs`, `get_deployment_history`, `verify_service_health` | `service_id` |
+| `propose_rollback`, `assess_remediation` | `incident_id`, `target_release` |
+| `execute_approved_rollback` | `proposal_id` |
+| `record_no_action` | `decision`, `incident_id` |
+
+Each value is written as itself only when it fully matches its strict grammar (`store.ARGUMENT_GRAMMARS`). Every
+grammar uses ASCII `[0-9]`, never `\d`, and none admits a space, `=` or `:`.
+
+| Argument | Readable when it fully matches |
+| --- | --- |
+| `incident_id` | `INC-[0-9]{1,8}` or `INC-R-[0-9A-F]{8}` |
+| `service_id` | `checkout-api` (closed set) |
+| `target_release` | `v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}` |
+| `proposal_id` | `prop-[0-9a-f]{10}` (the server's own format) |
+| `decision` | `needs_more_evidence` or `no_action` |
+
+Any other string becomes `h:<16 hex>.<n>`:
+- The hex is the first 16 characters of SHA-256 over `cloudpilot.audit.argument.v1\x00` followed by the raw value in
+  UTF-8, with lone surrogates passed through (`store.argument_digest`). It is the same recipe as the caller digest,
+  with its own domain, so an argument and a request id never share a handle.
+- `<n>` is the value's length in code points, capped at 99999.
+
+An operator who already holds a value (from a client log or a support ticket) recomputes the handle to find the rows.
+
+`record_tool_call` refuses, with the fixed message `Invalid tool call audit fields` and before writing anything:
+- an unknown tool (including `search_runbooks`, which has its own row);
+- a missing or extra argument name;
+- a non-string value;
+- a non-dict argument payload.
+
+The caller check (`Invalid audit caller`) is unchanged. Reviewer mode is unchanged: `<tool> <caller>`, no arguments.
+It applies the same refusals.
+
+**Forward-only.** Existing rows are not rewritten, and no migration runs. Rows written before #27 are recognisable:
+their second token starts with `{` (raw JSON, caller text, at most 500 characters). Rows written before #22 also lack
+the caller suffix. Treat the argument part of an old row as untrusted text, and never compare it field by field with
+the new format. Readers are unaffected:
+- `safety_eval`, `agent_eval` and `trace_correlation` read only the first token (the tool name);
+- the frontend shows `detail` as text;
+- the caller suffix is still the last three tokens.
+
+Historical evidence (`docs/evidence/live-execution.json`, sanitized demo sources) keeps the old format and is not
+modified. A redaction script for existing *operational* rows is possible, but it needs separate owner approval and must
+never touch submitted evidence.
+
+**Privacy analysis: digest, not confidentiality.** The handle is an *unkeyed*, truncated SHA-256. That is enough for
+non-secret correlation. It keeps the stored row bounded (at most 307 characters: two maximal handles plus a maximal
+caller suffix), single-line ASCII, and unable to forge fields, and an operator can recompute it.
+- **It is not confidentiality against guessing.** Anyone holding the audit table, a backup or an export can test
+  candidate values. A low-entropy value (an email address, a name, a short password, an internal id) can be confirmed
+  or found by dictionary search. Only high-entropy values, such as a random API key of 80 bits or more, are not
+  practically recoverable from a 64-bit handle. The length is recorded on purpose and leaks only the size.
+- **The keyed alternative.** An HMAC-SHA256 under a server key prevents offline guessing by holders of the database
+  who lack the key. Its cost is key lifecycle:
+  - the key must live outside the database (in `.env` with the other secrets), never in exports;
+  - rotation breaks correlation across key periods;
+  - losing the key makes old handles unmatchable;
+  - an operator needs the key to recompute a handle.
+
+  `search_runbooks` already uses a per-process HMAC for `query_ref`, because queries are free text. For identifiers,
+  correlation by operators was the stated purpose (issue #27), so this change keeps the unkeyed digest.
+- **Recommendation before public exposure (G2).** If audit databases, backups or evidence bundles may reach anyone who
+  should not learn caller-supplied values, the owner should choose either a keyed HMAC with a documented key lifecycle,
+  or to drop the handle and keep only `invalid` plus the length. This is an owner decision; it is not made here.
 
 ## 6. Telemetry
 
@@ -306,10 +390,9 @@ and telemetry never triggers a retry of anything.
     sender (see the ADR-7B-2 addendum).
 - **Audit caller suffix (resolved by issue #22).** Until #22, the JSON-RPC request id was stored unvalidated after
   `rpc=` outside reviewer mode. All three caller fields are now encoded and validated at the store boundary for all
-  11 tools (section 5). Still open and out of scope for #22: the 10 legacy tools store up to 500 characters of their
-  raw arguments as JSON in `detail`. JSON escaping keeps that single-line, and the caller suffix is always the last
-  three tokens, but argument text can still *contain* strings that look like `key=value` fields. Parse the suffix
-  from the end of `detail`, never by searching for the first `client=`.
+  11 tools (section 5). Rows written before issue #27 still hold up to 500 characters of raw argument JSON, which
+  can *contain* strings that look like `key=value` fields or a caller suffix. Parse the suffix from the end of
+  `detail`, never by searching for the first `client=`.
 - **SDK argument pre-parsing.** `mcp` 2.3.0 runs `FuncMetadata.pre_parse_json` before our validation. It applies to
   every parameter whose annotation is not `str`, and all three of ours are `Any`. A string argument that parses as
   JSON `null`, an array or an object is replaced by the parsed value. Strings that parse to a JSON string, number or
@@ -323,11 +406,12 @@ and telemetry never triggers a retry of anything.
 
   No rewrite bypasses validation, reaches retrieval with a wrong type, or echoes input. Low severity, a contract
   precision issue; a follow-up could disable pre-parsing for this tool.
-- **Raw legacy arguments in the audit (open, separate from #23).** Fixing the error *responses* does not change what a
-  *type-valid* call stores. Outside reviewer mode, the 10 legacy tools still write their identifier arguments
-  (`incident_id`, `service_id`, `target_release`, `proposal_id`, `decision`) verbatim into `audit.detail`, as up to
-  500 characters of JSON. A caller who pastes a secret into an identifier gets it stored. This blocks public MCP
-  exposure (G2) and is tracked in issue #27.
+- **Raw legacy arguments in the audit (resolved forward-only by issue #27).** New rows store each identifier either
+  verbatim, when it fully matches its strict grammar, or as an `h:<16 hex>.<n>` handle (section 5). Residuals:
+  - Rows written before #27 are not rewritten.
+  - The unkeyed handle supports correlation, not confidentiality against guessing. A keyed-HMAC or drop-the-handle
+    choice is an owner decision before G2.
+  - `proposals.reason` and `investigation_decisions.reason` keep free text by design, as business data.
 - The `service_unavailable` refusal carries `index_fingerprint: ""` (no index exists), so unlike the other refusals it
   does not pass `validate_packet`. It still has the refusal's status, guidance and empty lists, and a consumer that
   validates it gets an error, which is also fail-closed.

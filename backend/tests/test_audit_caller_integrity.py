@@ -416,15 +416,17 @@ def test_hostile_ids_over_a_live_socket_are_sanitized_concurrently(live_server):
     assert store.get_service()["status"] == "degraded"
 
 
-# ---- documented residual (out of scope for #22): raw legacy arguments --------------------------------------------
+# ---- formerly a documented residual, resolved by issue #27 ------------------------------------------------------
 
-def test_a_forged_suffix_inside_raw_arguments_never_displaces_the_real_one(monkeypatch):
-    """Legacy tools still store up to 500 characters of argument JSON (#23 decision R2). Truncation can make an argument
-    end in a complete, pattern-valid forged suffix. The authoritative suffix is always the last three tokens."""
+def test_a_forged_suffix_inside_an_argument_is_never_stored(monkeypatch):
+    """Until #27, legacy tools stored up to 500 characters of argument JSON, so an argument could end in a complete,
+    pattern-valid forged suffix. Now an argument outside its grammar is stored as a digest, so the only text shaped
+    like a caller suffix is the real one."""
     forged = " client=cominty-client session=deadbeef rpc=1"
     proposal_id = "A" * (500 - len('{"proposal_id": "') - len(forged)) + forged
     mcp_server.execute_approved_rollback(context("78", client_id="real-client", monkeypatch=monkeypatch), proposal_id)
     [row] = tool_rows()
     assert caller_of(row) == "client=real-client session=abcd1234 rpc=78"
-    assert store.CALLER_PATTERN.search(row["detail"]).group(0) != caller_of(row)  # why `search` must not be used
+    assert [m.group(0) for m in store.CALLER_PATTERN.finditer(row["detail"])] == [caller_of(row)]
+    assert "deadbeef" not in json.dumps(all_audit_rows())
     assert store.get_service()["status"] == "degraded"

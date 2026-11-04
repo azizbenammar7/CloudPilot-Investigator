@@ -130,6 +130,20 @@ def test_reviewer_mcp_audit_does_not_store_untrusted_arguments(fresh_session):
     assert secret_like_input not in event["detail"] and event["detail"].startswith("execute_approved_rollback")
 
 
+def test_reviewer_mcp_audit_keeps_its_argument_free_format_and_store_validation(fresh_session):
+    """Issue #27: reviewer mode keeps `<tool> <caller>` rows (no arguments at all), and the store-boundary checks of the
+    normal format still apply, so a malformed payload is refused and nothing is written."""
+    caller = "client=0123456789abcdef session=- rpc=fedcba9876543210"
+    store.record_tool_call("mcp-agent", "get_incident", {"incident_id": "FAKE-SECRET-i27-reviewer"}, caller)
+    assert store.audit_page()[0]["detail"] == f"get_incident {caller}"
+    before = store.audit_page()
+    for tool, arguments in (("get_incident", {"secret": "FAKE-SECRET-i27-reviewer"}), ("search_runbooks", {}),
+                            ("get_incident", {"incident_id": 7})):
+        with pytest.raises(ValueError, match="^Invalid tool call audit fields$"):
+            store.record_tool_call("mcp-agent", tool, arguments, caller)
+    assert store.audit_page() == before
+
+
 def test_grant_consumption_is_atomic_and_one_use(fresh_session):
     with pytest.raises(ValueError, match="successful known investigation"):
         store.issue_run_grant("continue", "reviewer-1")

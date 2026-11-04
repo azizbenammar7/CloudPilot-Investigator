@@ -27,7 +27,7 @@ def test_verified_parent_and_identity_but_mcp_run_is_best_effort(capture):
                         database_ref=telemetry.ref(path.resolve())):
         time.sleep(0.002)
     with telemetry.span("mcp.tool.invoke", tool_name="get_incident"):
-        store.record_tool_call("mcp-agent", "get_incident", {"secret": "SENTINEL-NEVER-RENDER"})
+        store.record_tool_call("mcp-agent", "get_incident", {"incident_id": "SENTINEL-NEVER-RENDER"})
     view = trace_correlation.build_projection(exporter.snapshot(), path)
     sdk = next(s for s in view["spans"] if s["name"] == "cominty.chat.invoke")
     mcp = next(s for s in view["spans"] if s["name"] == "mcp.tool.invoke")
@@ -46,8 +46,8 @@ def test_ambiguous_and_missing_audit_identity_are_not_linked(capture):
     store.initialize()
     store.reserve_agent_run(None, "investigate")
     with telemetry.span("mcp.tool.invoke", tool_name="get_incident"):
-        store.record_tool_call("mcp-agent", "get_incident", {})
-        store.record_tool_call("mcp-agent", "get_incident", {})
+        store.record_tool_call("mcp-agent", "get_incident", {"incident_id": "INC-1042"})
+        store.record_tool_call("mcp-agent", "get_incident", {"incident_id": "INC-1042"})
     spans = exporter.snapshot()
     view = trace_correlation.build_projection(spans, path)
     root = next(s for s in view["spans"] if s["name"] == "mcp.tool.invoke")

@@ -354,7 +354,8 @@ def audit_page(before_id: int | None = None, limit: int = 100) -> list[dict]:
 #                    and a literal "-" is hashed, so a caller cannot claim to be "absent".
 # Reviewer mode keeps its earlier format: every present value is a bare 16-hex SHA-256 prefix.
 # Reading rows: the suffix is the LAST three space-separated tokens of `detail`; use CALLER_PATTERN.fullmatch on those.
-# Never CALLER_PATTERN.search(detail): legacy rows store raw argument JSON first, which may contain lookalike text.
+# Never CALLER_PATTERN.search(detail): rows written before issue #27 hold raw argument JSON, which may contain
+# lookalike text.
 NO_CALLER = "client=- session=- rpc=-"
 _CALLER_VERBATIM = r"[A-Za-z0-9._-]{1,64}"  # one definition: the encoder and the validator must never drift apart
 _CALLER_TOKEN = re.compile(_CALLER_VERBATIM)
@@ -401,16 +402,69 @@ def _checked_caller(caller) -> str:
     return caller
 
 
+# ---- Legacy MCP tool-call arguments (issue #27) --------------------------------------------------------------------
+# FORWARD-ONLY. Rows written before issue #27 hold `<tool> <argument JSON, up to 500 chars> <caller>`: the second token
+# starts with "{". They are never rewritten, and their JSON is caller text. From issue #27 on, a `tool_call` row for one
+# of the 10 legacy tools is, outside reviewer mode:
+#   "<tool> <name>=<value>[ <name>=<value>] client=… session=… rpc=…"
+# The names are TOOL_CALL_ARGUMENTS[tool], in that order. Each <value> is exactly one of:
+#   the value itself, if it fullmatches ARGUMENT_GRAMMARS[name], so `incident_id=INC-1042` stays readable;
+#   "h:<16 hex>.<n>" for any other string: argument_digest(value) and its length in code points, capped at 99999.
+# No grammar admits ":" or a space, so a stored value is unambiguous and cannot forge another field or the suffix.
+# The digest is unkeyed SHA-256 with its own domain: a correlation handle, NOT confidentiality. Anyone holding the
+# table can confirm a guessed value (a short word, an email address); only a high-entropy value is not recoverable.
+# Reviewer mode keeps `<tool> <caller>` (no arguments). In both modes the store refuses an unknown tool, a missing or
+# extra argument name, or a non-string value with one fixed ValueError, before anything is written.
+TOOL_CALL_ARGUMENTS = {
+    "get_incident": ("incident_id",),
+    "get_service_metrics": ("service_id",),
+    "get_recent_logs": ("service_id",),
+    "get_deployment_history": ("service_id",),
+    "propose_rollback": ("incident_id", "target_release"),
+    "get_rollback_proposals": ("incident_id",),
+    "execute_approved_rollback": ("proposal_id",),
+    "verify_service_health": ("service_id",),
+    "assess_remediation": ("incident_id", "target_release"),
+    "record_no_action": ("decision", "incident_id"),
+}
+ARGUMENT_GRAMMARS = {  # [0-9], never \d: \d also matches non-ASCII digits
+    "incident_id": re.compile(r"INC-[0-9]{1,8}|INC-R-[0-9A-F]{8}"),
+    "service_id": re.compile(r"checkout-api"),
+    "target_release": re.compile(r"v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}"),
+    "proposal_id": re.compile(r"prop-[0-9a-f]{10}"),
+    "decision": re.compile(r"needs_more_evidence|no_action"),
+}
+_ARGUMENT_DOMAIN = b"cloudpilot.audit.argument.v1\x00"
+_MAX_RECORDED_LENGTH = 99_999
+
+
+def argument_digest(raw: str) -> str:
+    """16 hex characters identifying a raw argument value: caller_digest's recipe with its own domain, so an argument
+    and a request id never share a handle. An operator who already holds the value recomputes it to find the row."""
+    return hashlib.sha256(_ARGUMENT_DOMAIN + _utf8(raw)).hexdigest()[:16]
+
+
+def audit_argument(name: str, value: str) -> str:
+    if ARGUMENT_GRAMMARS[name].fullmatch(value):
+        return value
+    return f"h:{argument_digest(value)}.{min(len(value), _MAX_RECORDED_LENGTH)}"
+
+
 def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = NO_CALLER):
     """Server-side evidence that a tool was really invoked, independent of any agent trace.
-    `caller` correlates the row with the OAuth client and MCP session; it must never contain credentials."""
+    `caller` correlates the row with the OAuth client and MCP session; it must never contain credentials.
+    Arguments are encoded, never stored raw (issue #27); anything outside the contract above is refused, not stored."""
     caller = _checked_caller(caller)
+    names = TOOL_CALL_ARGUMENTS.get(tool) if type(tool) is str else None
+    if (names is None or type(arguments) is not dict or set(arguments) != set(names)
+            or not all(type(arguments[name]) is str for name in names)):
+        raise ValueError("Invalid tool call audit fields")
+    encoded = " ".join(f"{name}={audit_argument(name, arguments[name])}" for name in names)
     initialize()
     with conn(write=True) as db:
         active = db.execute("SELECT id FROM agent_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
-        # Arbitrary MCP arguments may contain credentials supplied by a caller. Reviewer audit
-        # records the tool, caller digest and run; state-changing tools have separate policy events.
-        detail = f"{tool} {caller}" if reviewer_session.enabled() else f"{tool} {json.dumps(arguments, sort_keys=True)[:500]} {caller}"
+        # Reviewer audit records only the tool, caller digest and run; state-changing tools have separate policy events.
+        detail = f"{tool} {caller}" if reviewer_session.enabled() else f"{tool} {encoded} {caller}"
         _audit(db, actor, "tool_call", detail,
                principal=caller, run_id=active["id"] if active else None)
 
