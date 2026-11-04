@@ -442,6 +442,30 @@ def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER) -> 
         return _audit(db, actor, "tool_call", detail, principal=caller, run_id=active["id"] if active else None)
 
 
+# ---- Rejected MCP tool calls (issue #23) ---------------------------------------------------------------------------
+# A call refused before the tool body runs leaves one `tool_call_rejected` row built only from server-side names:
+#   "<tool|-> reason=<reason> fields=<declared argument names|-> client=… session=… rpc=…"
+# The tool is "-" for an unknown tool (its requested name is caller text and is never stored), and `fields` lists only
+# declared argument names for invalid_arguments. Argument values and unexpected argument names are never stored.
+_REJECTION_REASONS = ("unknown_tool", "unexpected_arguments", "invalid_arguments")
+_SERVER_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def record_tool_rejection(actor: str, tool: str | None, reason: str, fields=(), caller: str = NO_CALLER) -> int:
+    """Audit an MCP tool call that was refused before dispatch. Anything outside the allowlist is refused, not stored."""
+    valid_tool = tool is None if reason == "unknown_tool" else type(tool) is str and _SERVER_NAME.fullmatch(tool)
+    valid_fields = type(fields) is tuple and len(fields) <= 16 and all(
+        type(name) is str and _SERVER_NAME.fullmatch(name) for name in fields)
+    if reason not in _REJECTION_REASONS or not valid_tool or not valid_fields or (
+            fields and reason != "invalid_arguments"):
+        raise ValueError("Invalid tool rejection audit fields")
+    caller = _checked_caller(caller)
+    detail = f"{tool or '-'} reason={reason} fields={','.join(fields) or '-'} {caller}"
+    initialize()
+    with conn(write=True) as db:
+        return _audit(db, actor, "tool_call_rejected", detail, principal=caller)
+
+
 def reviewer_session_info(reviewer_id: str) -> dict:
     session = reviewer_session.assert_active()
     with conn() as db:
