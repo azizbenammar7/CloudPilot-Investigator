@@ -251,11 +251,13 @@ def test_retrieval_opens_no_database_and_ignores_reviewer_configuration(monkeypa
     assert not sentinel.exists()
 
 
-def test_mcp_tool_surface_is_unchanged():
+def test_mcp_tool_surface_adds_only_the_read_only_runbook_search():
+    # Phase 7B deliberately adds exactly one knowledge tool; any other retrieval tool must be another reviewed change.
     from app.mcp_server import mcp
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
-    assert len(names) == 10
-    assert not {name for name in names if any(word in name for word in ("knowledge", "retriev", "runbook", "search"))}
+    assert len(names) == 11
+    assert {name for name in names if any(word in name for word in ("knowledge", "retriev", "runbook", "search"))} == {
+        "search_runbooks"}
 
 
 def test_policy_signature_takes_no_retrieved_text():

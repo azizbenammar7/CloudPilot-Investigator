@@ -244,6 +244,7 @@ def _audit(db, actor: str, action: str, detail: str, principal: str | None = Non
         else:
             cursor = db.execute("INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)", (now(), actor, action, detail))
         telemetry.attribute(current, "audit_event_id", cursor.lastrowid)
+        return cursor.lastrowid
 
 
 def _one(query: str, args=()):
@@ -353,6 +354,32 @@ def record_tool_call(actor: str, tool: str, arguments: dict, caller: str = "clie
         detail = f"{tool} {caller}" if reviewer_session.enabled() else f"{tool} {json.dumps(arguments, sort_keys=True)[:500]} {caller}"
         _audit(db, actor, "tool_call", detail,
                principal=caller, run_id=active["id"] if active else None)
+
+
+_SEARCH_AUDIT = (
+    ("query_chars", lambda v: type(v) is int and 0 <= v <= 501),
+    ("query_ref", lambda v: type(v) is str and re.fullmatch(r"[0-9a-f]{16}|-", v) is not None),
+    ("category", lambda v: type(v) is str and re.fullmatch(r"[a-z][a-z-]{0,39}|-", v) is not None),
+    ("k", lambda v: v == "-" or (type(v) is int and 1 <= v <= 5)),
+    ("status", lambda v: v in ("reference_found", "conflicting_guidance", "no_relevant_document", "invalid_request",
+                               "retrieval_failed")),
+    ("grounding", lambda v: v in ("accepted", "rejected", "not_attempted")),
+    ("citations", lambda v: type(v) is int and 0 <= v <= 5),
+    ("error", lambda v: v in ("-", "invalid_query", "invalid_category", "invalid_k", "invalid_filter",
+                              "retrieval_failed", "grounding_rejected", "service_unavailable")),
+)
+
+
+def record_runbook_search(actor: str, fields: dict, caller: str = "client=- session=- rpc=-") -> int:
+    """The `search_runbooks` audit row. Unlike record_tool_call it never stores arguments: only fixed, validated
+    metadata (no query text, no document text, no citations). Anything outside the allowlist is refused, not stored."""
+    if set(fields) != {name for name, _ in _SEARCH_AUDIT} or not all(check(fields[name]) for name, check in _SEARCH_AUDIT):
+        raise ValueError("Invalid runbook search audit fields")
+    detail = "search_runbooks " + " ".join(f"{name}={fields[name]}" for name, _ in _SEARCH_AUDIT) + f" {caller}"
+    initialize()
+    with conn(write=True) as db:
+        active = db.execute("SELECT id FROM agent_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
+        return _audit(db, actor, "tool_call", detail, principal=caller, run_id=active["id"] if active else None)
 
 
 def reviewer_session_info(reviewer_id: str) -> dict:

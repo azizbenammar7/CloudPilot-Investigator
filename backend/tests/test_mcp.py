@@ -5,7 +5,7 @@ from app.mcp_server import mcp
 
 EXPECTED_TOOLS = {"get_incident","get_service_metrics","get_recent_logs","get_deployment_history",
                   "propose_rollback","get_rollback_proposals","execute_approved_rollback","verify_service_health",
-                  "assess_remediation","record_no_action"}
+                  "assess_remediation","record_no_action","search_runbooks"}
 
 
 @pytest.fixture(autouse=True)
