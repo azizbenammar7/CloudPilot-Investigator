@@ -133,7 +133,7 @@ def test_full_flow_reaches_tools_and_is_audited(client):
     headers = mcp_session(client, tokens(client)["access_token"])
     listed = sse_json(client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=headers))
     names = {t["name"] for t in listed["result"]["tools"]}
-    assert len(names) == 10 and "decide_proposal" not in names
+    assert len(names) == 11 and "decide_proposal" not in names
     assert all(tool["inputSchema"]["additionalProperties"] is False for tool in listed["result"]["tools"])
     called = client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                                          "params": {"name": "get_incident", "arguments": {}}})

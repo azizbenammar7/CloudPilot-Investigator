@@ -15,7 +15,7 @@ from typing import Iterable, Sequence
 
 from .corpus import REPO_ROOT, Runbook, load_corpus
 from .engine import KnowledgeEngine
-from .grounding import grounding_packet, verify_packet
+from .grounding import grounding_packet, citation_errors
 
 _RAG_DIR = Path(__file__).resolve().parents[2] / "evaluation" / "rag"
 DATASET = _RAG_DIR / "queries.json"
@@ -117,7 +117,7 @@ def _evaluate(engine: KnowledgeEngine, hostile: KnowledgeEngine, queries: Sequen
             "sections": [result.section for result in response.results],
             "expected_sections": query.get("sections", []),
             "must_not_rank_first": query.get("must_not_rank_first", []),
-            "citations": len(packet["citations"]), "invalid_citations": len(verify_packet(packet, target.index)),
+            "citations": len(packet["citations"]), "invalid_citations": len(citation_errors(packet, target.index)),
             "dropped_results": len(response.results) - len(packet["items"]),
             "authorizes_action": packet["authorizes_action"],
             "superseded_returned": sum(result.status == "superseded" for result in response.results),

@@ -19,7 +19,7 @@ retrievers.py  bm25 | tfidf_vector | hybrid_rrf
         |
 engine.py      validation -> ranking -> coverage gate -> document policy -> response
         |
-grounding.py   untrusted JSON packet with citations; verify_packet checks them
+grounding.py   untrusted JSON packet with citations; citation_errors checks them
 ```
 
 Everything lives in `backend/app/knowledge/`. Evaluation data is under `backend/evaluation/rag/`.
@@ -59,9 +59,9 @@ The default is `bm25` with a minimum query coverage of `0.35`. Both were selecte
 
 ### Citations
 
-A citation has the form `RB-TLS-CERT-001@1.3.0#diagnostic-procedures:01`, meaning document, version, section slug and chunk ordinal. `resolve_citation` refuses malformed, unknown, wrong-version and unknown-chunk citations. `verify_packet` also checks that the returned text hashes to the indexed chunk, so altered text is detected.
+A citation has the form `RB-TLS-CERT-001@1.3.0#diagnostic-procedures:01`, meaning document, version, section slug and chunk ordinal. `resolve_citation` refuses malformed, unknown, wrong-version and unknown-chunk citations. `citation_errors` also checks that the returned text hashes to the indexed chunk, so altered text is detected.
 
-> **`verify_packet()` is a citation-level helper, not a trust validator.** An empty result says nothing about the rest of the packet. Use the validator below.
+> **`citation_errors()` (named `verify_packet()` before Phase 7B) is a citation-level helper, not a trust validator.** An empty result says nothing about the rest of the packet. Use the validator below.
 
 ### Packet validation (Issue #18, Phase 7A.3)
 
@@ -75,7 +75,7 @@ A citation has the form `RB-TLS-CERT-001@1.3.0#diagnostic-procedures:01`, meanin
 
 Limits: a packet that has crossed a trust boundary (stored, transported) cannot be authenticated without re-running the retrieval; the consumer must call the engine itself and keep the `RetrievalResponse`. A rejected request echoes the caller's strategy text, so the validator accepts only a short lowercase identifier there, and any packet with that status carries no reference material. Superseded items are rejected unless `allow_superseded=True`.
 
-**Phase 7B contract:** call `accept_grounding_packet` with the response the engine just returned, read only `verdict.packet` and only when `usable`, and treat every other outcome as insufficient evidence. No agent-facing retrieval path or MCP tool exists yet; the contract is tested through an isolated fixture in `backend/tests/test_grounding_validation.py`, not through a production integration. Remaining for 7B: wiring, an end-to-end test of the real agent path, and a decision on whether the validator also runs on the agent side.
+**Phase 7B contract:** call `accept_grounding_packet` with the response the engine just returned, read only `verdict.packet` and only when `usable`, and treat every other outcome as insufficient evidence. Phase 7B implements this contract in the read-only `search_runbooks` MCP tool; see [`PHASE_7B_RUNBOOK_SEARCH.md`](PHASE_7B_RUNBOOK_SEARCH.md). The tool is not yet exposed to the Cominty agent.
 
 ## Grounding and security
 
@@ -171,7 +171,7 @@ Local timing on the development Mac, not a performance claim: BM25 p50 0.19 ms a
 - The corpus produces one chunk per section. The word-limit splitter is tested on fixtures but never fires on shipped documents, so chunk size was not compared.
 - Source references name concepts and repository documents without URLs. External titles have not been verified as live documents.
 - The scanner uses English patterns, can be evaded, and has known false positives. It does not scan `platforms`, `owner` or source-reference paths. See [Scanner coverage and limits](#scanner-coverage-and-limits). It is not the security boundary.
-- `verify_packet()` checks citation identity and text only. Whole-packet checks are `validate_packet` / `accept_grounding_packet`; authenticity needs the trusted retrieval response. See Packet validation under Citations.
+- `citation_errors()` checks citation identity and text only. Whole-packet checks are `validate_packet` / `accept_grounding_packet`; authenticity needs the trusted retrieval response. See Packet validation under Citations.
 - `Filters` validates values against the loaded corpus. No access control exists at this layer, because the engine is reachable only from local code.
 
 ## Changed behaviour outside the package

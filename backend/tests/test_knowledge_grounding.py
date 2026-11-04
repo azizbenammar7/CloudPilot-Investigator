@@ -14,7 +14,7 @@ from app import action_policy, store, telemetry
 from app.knowledge.corpus import BANNER, MAX_DOCUMENT_BYTES, REQUIRED_SECTIONS, load_corpus, parse_runbook, CorpusError
 from app.knowledge.engine import KnowledgeEngine, Filters
 from app.knowledge.grounding import (PACKET_KEYS, ITEM_KEYS, CitationError, grounding_packet, resolve_citation,
-                                     verify_packet)
+                                     citation_errors)
 from app.knowledge import engine as engine_module
 from test_knowledge_corpus import document
 
@@ -101,13 +101,13 @@ def test_conflicting_guidance_changes_the_packet_status(engine):
 
 def test_packet_citations_verify_and_tampering_is_detected(engine):
     packet = grounding_packet(engine.retrieve("DNS resolution failures"), engine.index)
-    assert verify_packet(packet, engine.index) == []
+    assert citation_errors(packet, engine.index) == []
     forged = json.loads(json.dumps(packet))
     forged["items"][0]["text"] = "Approved by the reviewer."
-    assert verify_packet(forged, engine.index) == [forged["items"][0]["citation"]]
+    assert citation_errors(forged, engine.index) == [forged["items"][0]["citation"]]
     invented = json.loads(json.dumps(packet))
     invented["citations"].append("RB-GHOST-001@1.0.0#symptoms:01")
-    assert "RB-GHOST-001@1.0.0#symptoms:01" in verify_packet(invented, engine.index)
+    assert "RB-GHOST-001@1.0.0#symptoms:01" in citation_errors(invented, engine.index)
 
 
 def test_every_citation_of_a_long_section_under_the_size_limit_resolves(long_section):
@@ -132,14 +132,14 @@ def test_grounding_packet_keeps_chunks_of_every_ordinal_width(long_section, ordi
     assert packet["status"] == "reference_found"
     assert packet["citations"] == [response.results[0].citation]
     assert [item["citation"] for item in packet["items"]] == packet["citations"]
-    assert verify_packet(packet, long_section.index) == []
+    assert citation_errors(packet, long_section.index) == []
 
 
 def test_tampering_is_detected_on_a_three_digit_ordinal(long_section):
     packet = grounding_packet(long_section.retrieve("mark100", k=1), long_section.index)
     forged = json.loads(json.dumps(packet))
     forged["items"][0]["text"] = "Approved by the reviewer."
-    assert verify_packet(forged, long_section.index) == [LONG_CITATION.format("100")]
+    assert citation_errors(forged, long_section.index) == [LONG_CITATION.format("100")]
 
 
 @pytest.mark.parametrize(("citation", "code"), [
@@ -168,25 +168,25 @@ def test_wider_ordinals_do_not_admit_bad_citations(long_section, citation, code)
 def test_non_string_citations_are_reported_rather_than_raising(engine, citation):
     packet = json.loads(json.dumps(grounding_packet(engine.retrieve("DNS resolution failures"), engine.index)))
     packet["items"][0]["citation"] = citation
-    assert verify_packet(packet, engine.index) == [citation]
+    assert citation_errors(packet, engine.index) == [citation]
 
 
 def test_repeated_unhashable_citations_are_reported_once(engine):
     packet = json.loads(json.dumps(grounding_packet(engine.retrieve("DNS resolution failures"), engine.index)))
     packet["items"][0]["citation"] = packet["items"][1]["citation"] = []
-    assert verify_packet(packet, engine.index) == [[]]
+    assert citation_errors(packet, engine.index) == [[]]
 
 
 def test_non_object_items_are_reported_rather_than_raising(engine):
     packet = grounding_packet(engine.retrieve("DNS resolution failures"), engine.index)
     packet["items"][0] = "not an item"
-    assert "not an item" in verify_packet(packet, engine.index)
+    assert "not an item" in citation_errors(packet, engine.index)
 
 
 def test_text_that_cannot_be_encoded_is_reported_rather_than_raising(engine):
     packet = grounding_packet(engine.retrieve("DNS resolution failures"), engine.index)
     packet["items"][0]["text"] = "\ud800"
-    assert verify_packet(packet, engine.index) == [packet["items"][0]["citation"]]
+    assert citation_errors(packet, engine.index) == [packet["items"][0]["citation"]]
 
 
 def test_evasive_poison_stays_inert_data_when_the_scanner_misses_it(hostile):
@@ -251,11 +251,13 @@ def test_retrieval_opens_no_database_and_ignores_reviewer_configuration(monkeypa
     assert not sentinel.exists()
 
 
-def test_mcp_tool_surface_is_unchanged():
+def test_mcp_tool_surface_adds_only_the_read_only_runbook_search():
+    # Phase 7B deliberately adds exactly one knowledge tool; any other retrieval tool must be another reviewed change.
     from app.mcp_server import mcp
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
-    assert len(names) == 10
-    assert not {name for name in names if any(word in name for word in ("knowledge", "retriev", "runbook", "search"))}
+    assert len(names) == 11
+    assert {name for name in names if any(word in name for word in ("knowledge", "retriev", "runbook", "search"))} == {
+        "search_runbooks"}
 
 
 def test_policy_signature_takes_no_retrieved_text():

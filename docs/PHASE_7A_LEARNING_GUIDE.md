@@ -36,7 +36,7 @@ This guide explains what was built and why, so you can rebuild these ideas yours
 - **Implemented:** Abstention, quarantine, conflict reporting, and a fixed untrusted packet.
 - **Why:** Prompt injection cannot be fully detected, so safety must not depend on detecting it.
 - **Skill used:** `security-review`, plus mutation checks that disabled each guard and confirmed a test failed.
-- **Key code:** `engine.py`: `_search`, `_coverage`. `grounding.py`: `grounding_packet`, `verify_packet`. `untrusted.py`: `scan_untrusted`.
+- **Key code:** `engine.py`: `_search`, `_coverage`. `grounding.py`: `grounding_packet`, `citation_errors` (formerly `verify_packet`). `untrusted.py`: `scan_untrusted`.
 - **Trade-off:** Whole-document quarantine can hide useful text, but a partly poisoned document is not trustworthy.
 - **Exercise:** Write a runbook sentence that evades `scan_untrusted`. Then confirm with a test that it still cannot change `authorizes_action`.
 
