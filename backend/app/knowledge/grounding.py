@@ -319,21 +319,39 @@ def validate_packet(packet: object, engine, *, allow_superseded: bool = False) -
 
 
 def _rebuild(response: object, engine) -> dict | None:
+    """A private snapshot of the packet the trusted response produces. Nothing outside this module holds a reference."""
     try:
-        return grounding_packet(response, engine.index)
+        return copy.deepcopy(grounding_packet(response, engine.index))
     except Exception:
         return None
 
 
-def authenticate_packet(packet: object, response: RetrievalResponse, engine, *, allow_superseded: bool = False) -> list[str]:
-    """Schema validation plus an exact comparison with the packet rebuilt from the trusted retrieval response."""
-    found = validate_packet(packet, engine, allow_superseded=allow_superseded)
-    rebuilt = _rebuild(response, engine)
-    if rebuilt is None:
-        found.append("response_invalid")
-    elif not _same(packet, rebuilt):
+def _authenticity_errors(packet: object, snapshot: dict, engine, allow_superseded: bool) -> list[str]:
+    """Validates the snapshot itself, then compares the caller's packet with it.
+
+    Checking only the caller's packet is not enough: if that object changes after its own check, a snapshot that breaks
+    policy (for example a superseded item without `allow_superseded`) could still match it. A comparison that fails
+    for any reason, such as the caller's dict changing size mid-iteration, counts as a mismatch.
+    """
+    found = validate_packet(snapshot, engine, allow_superseded=allow_superseded)
+    try:
+        matches = _same(packet, snapshot)
+    except Exception:
+        matches = False
+    if not matches:
         found.append("packet_not_authentic")
     return found
+
+
+def authenticate_packet(packet: object, response: RetrievalResponse, engine, *, allow_superseded: bool = False) -> list[str]:
+    """Schema validation plus an exact comparison with the validated packet rebuilt from the trusted retrieval response."""
+    found = validate_packet(packet, engine, allow_superseded=allow_superseded)
+    snapshot = _rebuild(response, engine)
+    if snapshot is None:
+        found.append("response_invalid")
+    else:
+        found += _authenticity_errors(packet, snapshot, engine, allow_superseded)
+    return list(dict.fromkeys(found))
 
 
 def accept_grounding_packet(packet: object, engine, *, trusted_response: RetrievalResponse | None = None,
@@ -341,12 +359,13 @@ def accept_grounding_packet(packet: object, engine, *, trusted_response: Retriev
     """The read-only gate a consumer (Phase 7B) must pass before reading any packet data. Never raises, fails closed.
 
     Without the trusted response the packet came from, authenticity cannot be established and `usable` is False.
+    When usable, `packet` is the private snapshot that itself passed every check.
     """
     schema = validate_packet(packet, engine, allow_superseded=allow_superseded)
     if trusted_response is None:
         return GroundingVerdict((*schema, "authenticity_unverified"), not schema, False)
-    rebuilt = _rebuild(trusted_response, engine)
-    if rebuilt is None:
+    snapshot = _rebuild(trusted_response, engine)
+    if snapshot is None:
         return GroundingVerdict((*schema, "response_invalid"), not schema, False)
-    errors = (*schema, *(() if _same(packet, rebuilt) else ("packet_not_authentic",)))
-    return GroundingVerdict(errors, not schema, not errors, None if errors else copy.deepcopy(rebuilt))
+    errors = tuple(dict.fromkeys((*schema, *_authenticity_errors(packet, snapshot, engine, allow_superseded))))
+    return GroundingVerdict(errors, not schema, not errors, None if errors else snapshot)

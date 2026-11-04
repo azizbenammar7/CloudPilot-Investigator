@@ -4,11 +4,14 @@ import json
 import math
 import random
 import re
+import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 from app.knowledge.corpus import load_corpus
+from app.knowledge import grounding
 from app.knowledge.engine import KnowledgeEngine
 from app.knowledge.grounding import (SCHEMA, ITEM_KEYS, PACKET_KEYS, accept_grounding_packet, authenticate_packet,
                                      grounding_packet, validate_packet, verify_packet)
@@ -660,3 +663,83 @@ def test_an_unhashable_status_still_reports_every_other_forgery(engine, status):
     packet["status"], packet["strategy"], packet["withheld_documents"] = status, INJECTION, ["RB-DNS-RESOLVE-001"]
     result = errors(packet, engine)
     assert {"status", "strategy", "withheld_documents"} <= set(result) and "validator_failure" not in result
+
+
+# ---- The snapshot handed out is itself validated (PR #20 review, M1) -----------------------------------------------
+
+def superseded_response(engine):
+    response = engine.retrieve("connection pool", include_superseded=True)
+    assert any(result.status == "superseded" for result in response.results)
+    return response
+
+
+def swap_after_first_validation(monkeypatch, caller, replacement):
+    """Simulates a concurrent writer: the caller's packet changes right after it was validated."""
+    real = grounding.validate_packet
+
+    def racing(packet, engine, **kwargs):
+        found = real(packet, engine, **kwargs)
+        if packet is caller:
+            packet.clear()
+            packet.update(copy.deepcopy(replacement))
+        return found
+    monkeypatch.setattr(grounding, "validate_packet", racing)
+
+
+def test_a_snapshot_that_breaks_policy_is_never_usable_even_if_the_caller_packet_changes(engine, monkeypatch):
+    clean = make(engine)[1]
+    response = superseded_response(engine)
+    caller = copy.deepcopy(clean)
+    swap_after_first_validation(monkeypatch, caller, grounding_packet(response, engine.index))
+    verdict = accept_grounding_packet(caller, engine, trusted_response=response)
+    assert verdict.usable is False and verdict.packet is None
+    assert "superseded_item" in verdict.errors
+
+
+def test_authentication_also_validates_the_rebuilt_packet(engine, monkeypatch):
+    clean = make(engine)[1]
+    response = superseded_response(engine)
+    caller = copy.deepcopy(clean)
+    swap_after_first_validation(monkeypatch, caller, grounding_packet(response, engine.index))
+    assert "superseded_item" in authenticate_packet(caller, response, engine)
+
+
+def test_a_second_thread_rewriting_the_packet_never_yields_a_usable_superseded_snapshot(engine):
+    response = superseded_response(engine)
+    clean, superseded = make(engine, "connection pool")[1], grounding_packet(response, engine.index)
+    caller, stop, leaked = copy.deepcopy(clean), threading.Event(), []
+
+    def rewrite():
+        while not stop.is_set():
+            for source in (clean, superseded):
+                for key in source:
+                    caller[key] = source[key]
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    writer = threading.Thread(target=rewrite, daemon=True)
+    writer.start()
+    try:
+        for _ in range(3000):
+            verdict = accept_grounding_packet(caller, engine, trusted_response=response)
+            if verdict.usable and any(item["status"] == "superseded" for item in verdict.packet["items"]):
+                leaked.append(verdict)
+    finally:
+        stop.set()
+        writer.join()
+        sys.setswitchinterval(interval)
+    assert leaked == []
+
+
+def test_accept_and_authenticate_never_raise_if_the_comparison_itself_fails(engine, monkeypatch):
+    response, packet = make(engine)
+    real = grounding._same
+
+    def unstable(left, right):
+        if left is packet:
+            raise RuntimeError("dictionary changed size during iteration")
+        return real(left, right)
+    monkeypatch.setattr(grounding, "_same", unstable)
+    verdict = accept_grounding_packet(packet, engine, trusted_response=response)
+    assert verdict.usable is False and verdict.packet is None and "packet_not_authentic" in verdict.errors
+    assert "packet_not_authentic" in authenticate_packet(packet, response, engine)
