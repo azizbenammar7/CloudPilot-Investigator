@@ -208,7 +208,7 @@ def test_document_text_cannot_escape_the_json_packet(engine, monkeypatch):
 
 def test_knowledge_package_imports_only_the_standard_library_and_telemetry():
     allowed_stdlib = {"__future__", "dataclasses", "hashlib", "importlib.util", "math", "pathlib", "re", "tomllib", "datetime",
-                      "time", "unicodedata", "collections", "typing", "statistics", "json"}
+                      "time", "unicodedata", "collections", "typing", "statistics", "json", "copy"}
     for path in PACKAGE.glob("*.py"):
         for name in imports_of(path):
             if name.startswith("."):

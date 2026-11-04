@@ -61,7 +61,21 @@ The default is `bm25` with a minimum query coverage of `0.35`. Both were selecte
 
 A citation has the form `RB-TLS-CERT-001@1.3.0#diagnostic-procedures:01`, meaning document, version, section slug and chunk ordinal. `resolve_citation` refuses malformed, unknown, wrong-version and unknown-chunk citations. `verify_packet` also checks that the returned text hashes to the indexed chunk, so altered text is detected.
 
-> **Warning: `verify_packet()` is not a complete trust validator.** It verifies citation identity and text only. It does not verify the authenticity or structural integrity of the whole grounding packet. An empty result does not mean a packet is genuine. A packet whose items keep a real citation and text can still carry forged `status`, `superseded_by`, `doc_id`, `title` or `source_references`, or a forged packet-level `authorizes_action` or `trust`, and `verify_packet()` returns no invalid citations. A packet missing `items` or `citations`, or holding `None` there, raises `KeyError` or `TypeError`, and a string or object in their place gives meaningless output. Nothing in production calls it yet. Phase 7B must never use it as a complete trust validator; complete packet validation is a prerequisite for agent integration.
+> **`verify_packet()` is a citation-level helper, not a trust validator.** An empty result says nothing about the rest of the packet. Use the validator below.
+
+### Packet validation (Issue #18, Phase 7A.3)
+
+`grounding.py` exposes three read-only entry points. None raises for any input, and all return fixed, content-free error codes.
+
+| Function | Answers | Notes |
+| --- | --- | --- |
+| `validate_packet(packet, engine, *, allow_superseded=False)` | Is the packet well formed and consistent with the engine's authoritative records? | Exact key sets, `schema`, `trust`, `authorizes_action`, constants, every item field against the indexed chunk and document, `citations`/`items` correspondence, duplicates, rank, score type, conflicts recomputed from items, withheld and superseded lists against quarantine and supersession state, `fallback` against the unavailable-strategy table, `strategy` against the registry and each item's `score_kind`. An empty list means **schema-valid, not authentic**. |
+| `authenticate_packet(packet, response, engine)` | Is it the packet this retrieval produced? | Runs the validator on the packet and on the snapshot rebuilt with `grounding_packet(response, ...)`, then compares them exactly (type-strict). Rank, score, which chunks were returned and an omitted fallback or withheld list can only be authenticated this way. |
+| `accept_grounding_packet(packet, engine, *, trusted_response=None)` | May a consumer read this packet? | Returns a frozen `GroundingVerdict`; only `verdict.usable` permits reading data, and the data to read is `verdict.packet`, a private snapshot rebuilt from the trusted response (`None` unless usable). The snapshot itself is validated, and the caller's packet must match it exactly, so a caller object that changes after its own check cannot make a policy-breaking snapshot usable. Without `trusted_response` it is never usable (`authenticity_unverified`). |
+
+Limits: a packet that has crossed a trust boundary (stored, transported) cannot be authenticated without re-running the retrieval; the consumer must call the engine itself and keep the `RetrievalResponse`. A rejected request echoes the caller's strategy text, so the validator accepts only a short lowercase identifier there, and any packet with that status carries no reference material. Superseded items are rejected unless `allow_superseded=True`.
+
+**Phase 7B contract:** call `accept_grounding_packet` with the response the engine just returned, read only `verdict.packet` and only when `usable`, and treat every other outcome as insufficient evidence. No agent-facing retrieval path or MCP tool exists yet; the contract is tested through an isolated fixture in `backend/tests/test_grounding_validation.py`, not through a production integration. Remaining for 7B: wiring, an end-to-end test of the real agent path, and a decision on whether the validator also runs on the agent side.
 
 ## Grounding and security
 
@@ -157,7 +171,7 @@ Local timing on the development Mac, not a performance claim: BM25 p50 0.19 ms a
 - The corpus produces one chunk per section. The word-limit splitter is tested on fixtures but never fires on shipped documents, so chunk size was not compared.
 - Source references name concepts and repository documents without URLs. External titles have not been verified as live documents.
 - The scanner uses English patterns, can be evaded, and has known false positives. It does not scan `platforms`, `owner` or source-reference paths. See [Scanner coverage and limits](#scanner-coverage-and-limits). It is not the security boundary.
-- `verify_packet()` checks citation identity and text only, not the whole packet. See the warning under Citations.
+- `verify_packet()` checks citation identity and text only. Whole-packet checks are `validate_packet` / `accept_grounding_packet`; authenticity needs the trusted retrieval response. See Packet validation under Citations.
 - `Filters` validates values against the loaded corpus. No access control exists at this layer, because the engine is reachable only from local code.
 
 ## Changed behaviour outside the package
