@@ -41,6 +41,7 @@ revocation, consent identity, the scope constraint in option B, gate order, reje
 - **Not verified:**
   - which `scope` (if any) Cominty sends at `/authorize`, and whether it reads `scopes_supported`;
   - whether it refreshes the 1 h access token (never observed in any run);
+  - whether it can request, receive or refresh any scope or permission set other than today's `cloudpilot:tools`;
   - whether it can hold **two** MCP connections to the same URL with different client credentials, or would use DCR
     for a second connection;
   - whether its UI can disable individual tools on an agent;
@@ -191,6 +192,7 @@ Non-negotiable properties of the implementation (a separate implementation issue
 | The same is available inside `list_tools` (auth contextvar, no context argument) | **Plausible from source, not tested** |
 | Options A, B and C work end to end | **Not implemented, not tested** |
 | Cominty's requested scope, refresh, a second connection, per-tool UI toggles | **Not verified** |
+| The operational MCP server runs the latest merged code | **No.** It was started 2026-10-28, before #21/#22/#23/#27; restarting it is G1 |
 
 ## 9. Owner decisions
 

@@ -30,6 +30,20 @@ unless the owner decides otherwise.
 Status vocabulary used below: **implemented** (code merged), **locally verified** (tests on this machine or CI),
 **externally verified** (observed against Cominty), **not tested**.
 
+### Verification boundaries (apply to every item below)
+
+- `audit.run_id` and `audit.principal` are **not available in every database mode**. They exist only in the reviewer /
+  `empty`-scenario schema. The base operational schema has neither column.
+- Time-window matching (a `tool_call` written while some `agent_runs` row is `running`) is **not authoritative**
+  agent-run correlation. The code labels it `correlation_method=run_window`, `confidence=best_effort`. Any call from any
+  client inside the window is attributed to that run. Nothing in this plan may present such a match as proof.
+- A Cominty SDK `ToolCall` progress event is a hint. It is never proof of which MCP request it caused. The two
+  processes share no request identifier.
+- Cominty refreshing the 1 h MCP access token is **unverified**: it has not been observed in any run.
+- A second Cominty MCP connection with its own OAuth client, and Cominty requesting, receiving or refreshing any new
+  scope or permission set, are **unverified**.
+- The operational MCP server is **not** running the latest merged code (row above). Restarting it is gate G1.
+
 ## 2. Ordering and dependencies
 
 | Item | Depends on |
@@ -51,12 +65,13 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 ## 3. Work items
 
-### 1. Citation ledger linked to each agent run
+### 1. Citation ledger, with an optional *verified* agent-run link
 
 - **Depends on:** #24 merged (so audit metadata is exact); owner decision D5 (the ledger stores citation ids).
-- **Tasks:**
-  1. Table `runbook_citations(audit_id INTEGER, run_id INTEGER NULL, position INTEGER, citation TEXT)`, written in the
-     **same transaction** as the `search_runbooks` audit row (`store.record_runbook_search`).
+- **Tasks:** (sketch only; the detailed design is in the citation-ledger design document)
+  1. A ledger of citations per retrieval event, written in the **same transaction** as the `search_runbooks` audit row
+     (`store.record_runbook_search`). Any agent-run reference is NULL ("unlinked") unless a trusted path verified it. It
+     is never filled from a time window.
   2. Store only citation ids returned in the authenticated packet, each validated by `resolve_citation` and bounded by
      `MAX_K`; never query text, document text or packets.
   3. Association to a run: `audit.run_id` exists only in the reviewer / `empty` schema and is a best-effort run window
