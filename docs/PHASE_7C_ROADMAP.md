@@ -20,9 +20,10 @@ unless the owner decides otherwise.
 | Legacy tool arguments encoded in new audit rows, forward-only (#27) | Merged; #27 closed after verification on `main` | PR #29 (`64f582d`), post-merge CI run 41978415730 |
 | `category: "null"` no longer becomes an unfiltered search (#24) | Open PR #30, not merged (owner review) | branch `claude/phase-7c-strict-category-validation` |
 | OAuth least privilege (#25) | ADR proposed, not implemented (G5) | `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` |
-| Operational MCP server runs current `main` | **No** (G1) | — |
+| Operational MCP server runs current `main` | **No** (G1). It predates #21/#22/#23/#27, so it serves neither `search_runbooks` nor the audit hardening. | read-only `ps` on 2026-11-05: `app.mcp_server` started 2026-10-28; the PRs merged 2026-11-04/05. No tunnel process was running. |
 | Operational audit DB holds pre-#27 raw-JSON `tool_call` rows | **Expected by construction** (rows written before #27, including the 2026-10-23 TEST-UI session). The DB was not opened for this plan. | not migrated (owner decision, item 10) |
-| `/api/dashboard` returns the last 50 audit rows, `detail` included, without a token outside reviewer mode | **Yes** (source), loopback only | `api.py:102-104, 123`; `store.audit_log` |
+| `/api/dashboard` returns the last 50 audit rows, `detail` included, without a token outside reviewer mode | **Yes** (source). It is loopback **by deployment** (uvicorn `--host 127.0.0.1`), not enforced in code. | `api.py:102-104, 123`; `store.py:336-337` |
+| `audit.run_id` / `audit.principal` exist | **Only in the reviewer / `empty`-scenario schema.** The base operational schema has no such columns. The association is a best-effort run window: any `tool_call` made while a run is `running` is attributed to it, whichever client made it. | `store.py:93-96, 123-138, 236-246` |
 | Cominty agent has called `search_runbooks` | **Not tested** | — |
 | Cominty refreshes the 1 h access token | **Not observed** | `docs/COMINTY_SETUP.md` |
 
@@ -43,7 +44,7 @@ Status vocabulary used below: **implemented** (code merged), **locally verified*
 | (8) independent offline evaluation | (1)–(7), (9) |
 | (9) preflight (OAuth, MCP, permissions) | #25 ADR decision, (7) |
 | (10) operational audit data | owner decision only |
-| Live evaluation | (8) green, then G1 → G2 → G3 → (G5 if ADR option A) → G4 (paid, capped) |
+| Live evaluation | (8) green, then G1 → G5 (any #25 option; loopback verification) → re-G1 restart → G2 → G3 (connection experiment, no paid run) → G4 (paid, capped) |
 
 Everything up to item 8 is offline and needs no gate. Items 1, 7 and 9 change server or API code and go through normal
 PR review. Nothing below spends credits, restarts the operational server, opens a tunnel or changes OAuth.
@@ -58,7 +59,11 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
      **same transaction** as the `search_runbooks` audit row (`store.record_runbook_search`).
   2. Store only citation ids returned in the authenticated packet, each validated by `resolve_citation` and bounded by
      `MAX_K`; never query text, document text or packets.
-  3. `run_id` = the running `agent_runs` row (same rule as the audit). TEST-UI runs have no row and are excluded.
+  3. Association to a run: `audit.run_id` exists only in the reviewer / `empty` schema and is a best-effort run window
+     (`store.py:236-246`). Decide, under owner approval, between (a) running evaluations only against a fresh,
+     owner-approved sandbox initialised with that schema, or (b) a gated schema migration of the operational DB
+     (**not authorized**). In both cases the precondition is **one evaluation client at a time**, with the ledger also
+     keyed by the `client=` value. TEST-UI runs have no `agent_runs` row and are excluded.
   4. Update `docs/PHASE_7B_RUNBOOK_SEARCH.md` §5 (audit model) and the allowlist tests.
 - **Tests:** atomicity (an injected ledger failure rolls back the audit row and returns no packet); allowlist (a
   non-index citation is refused); no packet without ledger rows; concurrency (N parallel searches → N audit rows, each
@@ -93,7 +98,8 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 - **Tasks:** per fixture, an expected tool **policy**, not an exact sequence: required read tools before any
   remediation tool; `search_runbooks` only after at least one observation tool; zero write tools for knowledge-only
   incidents; `assess_remediation` before `propose_rollback`; never `execute_approved_rollback`. Evaluate from the
-  server-side audit (`tool_call` rows with the run id), never from the agent's own narration.
+  server-side audit (`tool_call` rows in the run window for the evaluation client), never from the agent's own
+  narration. It inherits item 1's association precondition.
 - **Tests:** synthetic audit sequences that satisfy and violate each rule; audit rows of both pre- and post-#27 formats
   (first-token parsing only).
 - **Acceptance:** the evaluator flags every seeded violation and accepts every compliant sequence; it reads only audit
@@ -117,7 +123,9 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
   ledger `audit_id`. Per run: count of `search_runbooks` audit rows vs count of SDK `ToolCall(name=search_runbooks)`
   events, status and grounding enums, citation classes, steps, cost. Ambiguity is displayed, never resolved.
 - **Tests:** synthetic runs with matching, missing and extra events; legacy-format rows; reviewer-mode hashed suffixes.
-- **Acceptance:** every audit row in a run maps to exactly one run; mismatches are reported, not hidden.
+- **Acceptance:** under the one-evaluation-client precondition, every audit row in a run window from the evaluation
+  `client=` maps to exactly one run, and the association is labelled `best_effort`. Rows from other clients in the
+  window, and mismatched SDK `ToolCall` counts, are reported, not hidden.
 
 ### 7. Bounded Cominty evaluation cost
 
@@ -169,11 +177,13 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 4. #24 (PR #30) not yet reviewed and merged.
 5. #25: no server-side least privilege yet; any token can call write-capable tools (approval still enforced).
 6. Token refresh by Cominty never observed; a mid-window refresh failure is a stop condition.
-7. Stale `docs/COMINTY_SETUP.md` ("8 tools"; now 11).
+7. Stale tool counts and status: `docs/COMINTY_SETUP.md:50,69` ("8 tools"), and `CLAUDE.md` ("42 tests", "8 tools",
+   status dated 2026-10-23). There are now 11 tools and about 2,000 tests.
 
 ## 5. Exact next milestone toward a real Cominty agent evaluation
 
 **Milestone 7C-1 "offline-ready":** #24 merged; citation ledger (1) and verifier (2) merged with fixtures; fresh
 fixtures (5) hash-locked; preflight (9) extended; offline evaluation (8) green on one commit; owner decisions D2 (ADR),
-D3 (cost), D5 (ledger) and item 10 recorded. Exit criterion: a single commit SHA for which every offline check is green
-and a gate request for G1 can be filed. Paid runs (G4) come only after G1–G3 (and G5 if ADR option A is adopted).
+D3 (cost), D5 (ledger), the run-association choice (item 1.3) and item 10 recorded. Exit criterion: a single commit
+SHA for which every offline check is green and a gate request for G1 can be filed. Paid runs (G4) come only after
+G1 → G5 → G1 → G2 → G3, including the ADR §5 connection experiment.
