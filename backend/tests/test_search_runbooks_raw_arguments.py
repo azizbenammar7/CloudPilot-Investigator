@@ -11,6 +11,7 @@ import asyncio
 import importlib.metadata
 import json
 import re
+from pathlib import Path
 
 import pytest
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, func_metadata
@@ -70,6 +71,14 @@ def test_the_override_was_reviewed_against_the_installed_sdk_version():
     # The override replaces an SDK step that is not a public extension point. A new `mcp` release needs a fresh review
     # of FuncMetadata.validate_arguments / pre_parse_json before this list is extended.
     assert importlib.metadata.version("mcp") in mcp_server.RAW_ARGUMENT_SDK_VERSIONS == ("2.3.0",)
+
+
+def test_the_requirements_pin_the_reviewed_sdk_version():
+    # A floating `mcp>=2,<3` would let a fresh install pick an unreviewed release, which the guard then refuses at
+    # import (MCP server, evaluate_safety.py, evaluate_agent.py). Upgrading is one reviewed change: pin and allowlist.
+    requirements = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text().splitlines()
+    pins = [line.split("#")[0].strip() for line in requirements if re.match(r"\s*mcp\s*[=<>!~]", line)]
+    assert pins == [f"mcp=={version}" for version in mcp_server.RAW_ARGUMENT_SDK_VERSIONS]
 
 
 def test_the_stock_sdk_still_turns_json_looking_strings_into_values():

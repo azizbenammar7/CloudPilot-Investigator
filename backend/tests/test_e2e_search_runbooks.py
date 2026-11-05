@@ -247,6 +247,8 @@ def test_category_wire_values_are_validated_as_sent_over_oauth(live_server):
         ({"query": query, "category": None}, "reference_found", "-", "-"),
         ({"query": query, "category": "dns"}, "reference_found", "dns", "-"),
         ({"query": query, "category": "null"}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": " null"}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": "null "}, "invalid_request", "invalid", "invalid_category"),
         ({"query": query, "category": "[]"}, "invalid_request", "invalid", "invalid_category"),
         ({"query": query, "category": "{}"}, "invalid_request", "invalid", "invalid_category"),
         ({"query": query, "category": '["dns"]'}, "invalid_request", "invalid", "invalid_category"),

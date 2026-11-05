@@ -115,7 +115,9 @@ be one of the enum values, and an audit row reading `category=-` for a request t
 | `"[]"`, `"{}"`, `'["dns"]'`, other strings, arrays, objects, booleans, numbers | `invalid_category` | `invalid_category` (unchanged) |
 
 `query` given as `"null"`, `"[]"` or `"{}"` is now judged as text and audited with its true length (`query_chars=4` for
-`"null"`). The engine still refuses a query with no search terms, so `"[]"` and `"{}"` remain `invalid_query`. `k` is
+`"null"`). The engine still refuses a query with no search terms, so `"[]"` and `"{}"` remain `invalid_query`; because
+the string now reaches the engine, their audit row reads `grounding=accepted` (the engine's refusal packet was
+authenticated) where it used to read `grounding=not_attempted`. `k` is
 unchanged: every non-integer is `invalid_k`. Error packets and audit rows still echo nothing.
 
 Containment:
@@ -123,13 +125,19 @@ Containment:
   SDK behaviour, asserted by type in the tests.
 - `pre_parse_json` is not a public SDK extension point. `raw_argument_metadata` refuses (and so `build_server` fails
   to build) unless the installed `mcp` version is in `RAW_ARGUMENT_SDK_VERSIONS` (`2.3.0`) and the tool's metadata is
-  exactly `FuncMetadata`. An SDK upgrade therefore stops the server and fails CI until someone reviews
-  `FuncMetadata.validate_arguments` again. This is deliberate: `backend/requirements.txt` allows `mcp>=2,<3`.
+  exactly `FuncMetadata`. `mcp = build_server()` runs at import, so an unreviewed SDK also stops everything that
+  imports `app.mcp_server`: the MCP server, `scripts/evaluate_safety.py`, `scripts/evaluate_agent.py` (through
+  `app.safety_eval` / `app.agent_eval`) and `scripts/show_offline_trace.py`. `app.api` does not import it. To keep fresh
+  installs consistent with the guard, `backend/requirements.txt` pins `mcp==2.3.0` (it was `mcp>=2,<3`; `mcp` 2.3.0
+  itself pins `mcp-types==2.3.0`), and a test asserts that the pin and `RAW_ARGUMENT_SDK_VERSIONS` agree. An upgrade
+  is one reviewed change: re-read `FuncMetadata.validate_arguments` / `pre_parse_json`, then move both together.
 - A test pins the stock SDK behaviour (`"null"` → `None`, `"[]"` → `[]`) so that a release which stops pre-parsing is
   noticed too, and the override can then be removed.
-- Coverage: `backend/tests/test_search_runbooks_raw_arguments.py` (in process, including concurrent mixed calls and
-  a retrieval spy proving that no refused call reaches the engine). `test_e2e_search_runbooks.py` covers the same
-  matrix over a loopback OAuth socket with the official MCP client.
+- Coverage: `backend/tests/test_search_runbooks_raw_arguments.py` (in process: 40 refused category values,
+  concurrent mixed calls, and a retrieval spy proving that no refused call reaches the engine).
+  `test_e2e_search_runbooks.py` sends a 16-case subset (omitted, JSON null, a known category, the `"null"` variants,
+  JSON-looking strings, empty, unknown, array, object, boolean, number), concurrent calls and `query: "null"` over a
+  loopback OAuth socket with the official MCP client.
 
 ## 2. Tool contract
 
