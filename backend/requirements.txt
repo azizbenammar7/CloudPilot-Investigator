@@ -1,5 +1,5 @@
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 cominty-sdk==1.1.0
-mcp>=2,<3
+mcp==2.3.0  # reviewed with app.mcp_server.RAW_ARGUMENT_SDK_VERSIONS (issue #24); upgrade both together
 opentelemetry-sdk>=1.40,<2
