@@ -107,6 +107,9 @@ registered in that process at all.
 | Compatibility with Cominty Managed Agents | Nothing changes for the existing client. A restricted agent needs a **second** connection with its own client credentials, which is **not verified**. If Cominty used DCR instead, that agent falls under the default and gets no tools (fail closed). | Depends on Cominty requesting `cloudpilot:read`, which is **not verified**. If consent maps client to scope instead, B degenerates into A with more moving parts. | Needs a second remote MCP URL in Cominty, which is **not verified**. |
 | Existing client registrations | Unchanged. New: a second pre-registered client. `AuthConfig` holds exactly one today, so this is a config-schema change. | The existing client's registered scope must include the new scope. Consent's "always insert `cloudpilot:tools`" must change, or every token stays write-capable. | Unchanged for the operational server. The new server gets a separate client and auth DB. |
 | Token issuance and refresh | Unchanged. The allowlist is evaluated per request, so no token is reissued. Removing a client must also invalidate its live tokens (§5). | Existing tokens carry only `cloudpilot:tools`. Keeping `required_scopes=[cloudpilot:tools]` would 403 every new read-only token. Switching it to `[cloudpilot:read]` would 403 every existing token. So B forces `required_scopes=[]` or a common base scope, which removes the endpoint-level gate and empties PRM `scopes_supported` unless it is configured separately. Refresh cannot widen scope, so a client that later needs write must re-consent. How Cominty behaves on re-consent is **not verified**. | Independent tokens bound to a different audience. A knowledge token is useless on the operational server and vice versa. |
+| Authenticating a second Cominty client | Needs a second pre-registered confidential client, which means a config-schema change. Cominty's ability to hold a second connection with its own credentials is **not verified**. | Needs no second client if one client holds tokens of both strengths, but depends on Cominty requesting a specific scope, which is **not verified**. | A second client against a second resource URL. Cominty's support for a second URL is **not verified**. |
+| Revocation | Must reject tokens whose `client_id` is no longer configured. Today `load_access_token` checks only hash, kind and expiry. Grants of a single client can be deleted in `mcp_auth.db` (owner action). | Revoking one scope means revoking the grant. A narrower token can only come from a refresh that requests less, or from re-consent. | Tokens are audience-bound. Stopping the second server revokes all of its access at once, with no effect on the operational server. |
+| Audit isolation | Same `audit` table. `client=` (a digest in reviewer mode) separates the rows, and refusals get a new `forbidden_tool` reason. | Same table. A scope field would be needed to explain decisions. | Can use its own database, giving physical isolation, or the shared store with a distinct client id. |
 | `tools/list` enforcement | Override `list_tools`. It has no context argument and relies on the auth contextvar, which is untested there (§1.1). | Same mechanism, filtered by scope. | Structural. |
 | `tools/call` authorization | One check in `StrictMCPServer.call_tool` before dispatch. | Same check, by scope. | Structural; the existing `Unknown tool` refusal applies. |
 | Accidental write exposure | Possible through allowlist misconfiguration, a new tool added without classification, or a missing token treated as "all". Mitigated by default-deny and an every-tool-classified test. | Same risks, plus the consent-insertion bug class. | Lowest. The risk moves to "which process is exposed through the tunnel". |
@@ -194,7 +197,19 @@ Non-negotiable properties of the implementation (a separate implementation issue
 | Cominty's requested scope, refresh, a second connection, per-tool UI toggles | **Not verified** |
 | The operational MCP server runs the latest merged code | **No.** It was started 2026-10-28, before #21/#22/#23/#27; restarting it is G1 |
 
-## 9. Owner decisions
+## 9. Owner decisions and the specific approvals required
+
+None of these is granted by this ADR or by any merged PR.
+
+| Step | Approval needed | What it authorizes |
+| --- | --- | --- |
+| Accept this ADR (option A) | Decision **D2**, plus **D2a**–**D2c** below | Writing the offline implementation PR. It makes no live change and changes no OAuth configuration. |
+| Merge the implementation PR | Normal owner review | Code only; the configuration still defaults to one client with all tools |
+| Add the second OAuth client to `.env` and change the consent text | **G5** | A client or scope-related change in the live configuration |
+| Restart the operational MCP server on that commit | **G1**, again after the G5 change | The live server serves the allowlist |
+| Expose the endpoint for the connection experiment | **G2** (bounded window) | Tunnel or public reachability |
+| Create or configure the knowledge connection or agent in Cominty | **G3** | A Cominty-side agent and connection change |
+| Any paid evaluation run | **G4** (capped) | Spending credits |
 
 - **D2 (from the roadmap):** approve A as the enforcement model (G5 when it is implemented)?
 - **D2a:** confirm that unknown and DCR clients get **no tools**.
