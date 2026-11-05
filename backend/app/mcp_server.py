@@ -5,6 +5,7 @@ Run: python -m app.mcp_server --env-file ../.env
   .env.example and only binds a loopback address: the HTTPS tunnel (scripts/mcp_tunnel.sh) is the sole ingress.
 """
 import copy
+import importlib.metadata
 import logging
 import os
 import sys
@@ -16,6 +17,7 @@ from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 from . import runbook_search, store, reviewer_session, telemetry
@@ -193,6 +195,27 @@ TOOLS = [get_incident, get_service_metrics, get_recent_logs, get_deployment_hist
 ANNOTATIONS = {"search_runbooks": SEARCH_ANNOTATIONS}
 INPUT_SCHEMAS = {"search_runbooks": SEARCH_INPUT_SCHEMA}
 
+# Issue #24: `search_runbooks` sees the exact wire value of each argument. Before a tool body runs, mcp 2.3.0's
+# FuncMetadata.pre_parse_json passes every string argument whose annotation is not `str` through json.loads, and keeps
+# the parsed value when it is null, an array or an object. The parameters above are `Any`, so the *string* "null" (or
+# " null") reached runbook_search as None: an omitted filter, i.e. an unfiltered search. This tool alone skips that
+# step, and runbook_search validates what the client sent; a JSON null is still None. The other ten tools keep the
+# SDK behaviour. pre_parse_json is not a public extension point, so the override is refused, and the server does not
+# build, on an SDK version or metadata class nobody has reviewed. tests/test_search_runbooks_raw_arguments.py pins both.
+RAW_ARGUMENT_TOOLS = ("search_runbooks",)
+RAW_ARGUMENT_SDK_VERSIONS = ("2.3.0",)
+
+
+class RawArgumentsMetadata(FuncMetadata):
+    def pre_parse_json(self, data: dict[str, Any]) -> dict[str, Any]:
+        return dict(data)
+
+
+def raw_argument_metadata(metadata) -> RawArgumentsMetadata:
+    if importlib.metadata.version("mcp") not in RAW_ARGUMENT_SDK_VERSIONS or type(metadata) is not FuncMetadata:
+        raise RuntimeError("search_runbooks argument handling is not reviewed for this MCP SDK (issue #24)")
+    return RawArgumentsMetadata(**{name: getattr(metadata, name) for name in FuncMetadata.model_fields})
+
 
 class StrictMCPServer(MCPServer):
     """Every refusal before dispatch (issue #23) is one of three fixed templates built only from server-side names:
@@ -258,6 +281,9 @@ def build_server(auth: AuthConfig | None = None) -> MCPServer:
         server.tool(annotations=ANNOTATIONS.get(tool.__name__))(tool)
     for name, schema in INPUT_SCHEMAS.items():
         server._tool_manager._tools[name].parameters = copy.deepcopy(schema)
+    for name in RAW_ARGUMENT_TOOLS:
+        tool = server._tool_manager._tools[name]
+        tool.fn_metadata = raw_argument_metadata(tool.fn_metadata)
     for tool in server._tool_manager._tools.values():
         tool.parameters["additionalProperties"] = False
     return server

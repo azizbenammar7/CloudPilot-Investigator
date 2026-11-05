@@ -9,6 +9,7 @@ tunnel, no public endpoint, no Cominty call, and the operational MCP server (127
 """
 import asyncio
 import json
+import re
 import secrets
 import socket
 import threading
@@ -234,6 +235,59 @@ def test_valid_and_fail_closed_searches_over_oauth(live_server, monkeypatch):
     # The unexpected-argument call is refused before dispatch and leaves one allowlisted row (issue #23), no names.
     [refusal] = [row for row in store.audit_log() if row["action"] == "tool_call_rejected"]
     assert refusal["detail"].startswith("search_runbooks reason=unexpected_arguments fields=- client=")
+
+
+def test_category_wire_values_are_validated_as_sent_over_oauth(live_server):
+    """Issue #24 on the wire: the JSON string "null" is refused, a JSON null is an omitted filter, and the SDK's argument
+    pre-parsing never turns a JSON-looking string into another value before `runbook_search` sees it."""
+    creds, _, _ = live_server
+    query = "DNS resolution failures NXDOMAIN"
+    cases = [  # (wire arguments, expected status, audited category, audited error)
+        ({"query": query}, "reference_found", "-", "-"),
+        ({"query": query, "category": None}, "reference_found", "-", "-"),
+        ({"query": query, "category": "dns"}, "reference_found", "dns", "-"),
+        ({"query": query, "category": "null"}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": "[]"}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": "{}"}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": '["dns"]'}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": ""}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": "nonexistent"}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": json.dumps({"x": SENTINEL})}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": ["dns"]}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": {"category": "dns"}}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": True}, "invalid_request", "invalid", "invalid_category"),
+        ({"query": query, "category": 3}, "invalid_request", "invalid", "invalid_category"),
+    ]
+    steps = [lambda session, arguments=arguments: session.call_tool("search_runbooks", arguments)
+             for arguments, *_ in cases]
+
+    async def concurrent(session):
+        return await asyncio.gather(*(session.call_tool("search_runbooks", {"query": query, "category": category})
+                                      for category in ("null", None, "dns", "null")))
+
+    results, consent_log, storage = asyncio.run(mcp_session_calls(creds, [*steps, concurrent,
+        lambda session: session.call_tool("search_runbooks", {"query": "null"})]))
+    *singles, parallel, null_query = results
+    assert consent_log == [303] and storage.tokens is not None
+
+    for (arguments, status, _, _), result in zip(cases, singles):
+        packet = packet_of(result)
+        assert packet["status"] == status, arguments
+        assert packet == runbook_search.search(arguments["query"], arguments.get("category")).packet, arguments
+        assert SENTINEL not in result.model_dump_json()
+    assert [packet_of(result)["status"] for result in parallel] == [
+        "invalid_request", "reference_found", "reference_found", "invalid_request"]
+    assert packet_of(null_query) == runbook_search.search("null").packet
+
+    rows = [row["detail"] for row in search_rows()]
+    assert len(rows) == len(cases) + 5
+    for (_, _, category, error), detail in zip(cases, rows):
+        assert f" category={category} " in detail and f" error={error} " in detail, detail
+        assert f"client={creds.client_id} session=" in detail
+    assert sorted(re.search(r" category=(\S+) ", detail).group(1) for detail in rows[len(cases):-1]) == [
+        "-", "dns", "invalid", "invalid"]
+    assert rows[-1].startswith("search_runbooks query_chars=4 ")  # the true length of the string "null"
+    assert SENTINEL not in json.dumps(store.audit_log())
 
 
 def test_unauthenticated_and_forged_bearer_calls_are_refused(live_server):

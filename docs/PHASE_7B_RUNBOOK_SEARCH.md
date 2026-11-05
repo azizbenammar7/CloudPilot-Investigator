@@ -96,6 +96,41 @@ Each refusal writes one `tool_call_rejected` audit row through `store.record_too
 `search_runbooks` is unchanged. Its loose parameters never fail SDK validation; only its unexpected-argument text now
 uses the template.
 
+**Second addendum: raw wire values for `search_runbooks` (issue #24, option A).** Loose `Any` parameters had a side
+effect: the SDK's `FuncMetadata.pre_parse_json` passes each non-`str`-annotated string argument through `json.loads`
+and substitutes the result when it is null, an array or an object. So the *string* `"null"` reached the tool as
+`None`, and a category filter the caller did send was silently dropped.
+
+**Decision (A):** this one tool skips pre-parsing. `build_server` replaces its `fn_metadata` with
+`RawArgumentsMetadata`, a `FuncMetadata` subclass whose `pre_parse_json` returns the arguments unchanged. The SDK's
+argument model still runs; with `Any` fields it cannot fail or change a value. `runbook_search` then validates exactly
+what the client sent. Option B (keep and document the behaviour) was rejected: the advertised schema says a string must
+be one of the enum values, and an audit row reading `category=-` for a request that carried a category is wrong.
+
+| Wire value of `category` | Before #24 | Now |
+| --- | --- | --- |
+| omitted, or JSON `null` | no filter | no filter (unchanged) |
+| a known category string | that filter | that filter (unchanged) |
+| the string `"null"`, `" null"`, `"null "` | **no filter**, audited `category=-` | `invalid_category`, audited `category=invalid`, no retrieval |
+| `"[]"`, `"{}"`, `'["dns"]'`, other strings, arrays, objects, booleans, numbers | `invalid_category` | `invalid_category` (unchanged) |
+
+`query` given as `"null"`, `"[]"` or `"{}"` is now judged as text and audited with its true length (`query_chars=4` for
+`"null"`). The engine still refuses a query with no search terms, so `"[]"` and `"{}"` remain `invalid_query`. `k` is
+unchanged: every non-integer is `invalid_k`. Error packets and audit rows still echo nothing.
+
+Containment:
+- Only `search_runbooks` is listed in `RAW_ARGUMENT_TOOLS`. The other ten tools keep the stock `FuncMetadata` and the
+  SDK behaviour, asserted by type in the tests.
+- `pre_parse_json` is not a public SDK extension point. `raw_argument_metadata` refuses (and so `build_server` fails
+  to build) unless the installed `mcp` version is in `RAW_ARGUMENT_SDK_VERSIONS` (`2.3.0`) and the tool's metadata is
+  exactly `FuncMetadata`. An SDK upgrade therefore stops the server and fails CI until someone reviews
+  `FuncMetadata.validate_arguments` again. This is deliberate: `backend/requirements.txt` allows `mcp>=2,<3`.
+- A test pins the stock SDK behaviour (`"null"` → `None`, `"[]"` → `[]`) so that a release which stops pre-parsing is
+  noticed too, and the override can then be removed.
+- Coverage: `backend/tests/test_search_runbooks_raw_arguments.py` (in process, including concurrent mixed calls and
+  a retrieval spy proving that no refused call reaches the engine). `test_e2e_search_runbooks.py` covers the same
+  matrix over a loopback OAuth socket with the official MCP client.
+
 ## 2. Tool contract
 
 **Annotations** (supported by the installed SDK and checked in tests): `readOnlyHint=true`, `destructiveHint=false`,
@@ -410,19 +445,14 @@ and telemetry never triggers a retry of anything.
   11 tools (section 5). Rows written before issue #27 still hold up to 500 characters of raw argument JSON, which
   can *contain* strings that look like `key=value` fields or a caller suffix. Parse the suffix from the end of
   `detail`, never by searching for the first `client=`.
-- **SDK argument pre-parsing.** `mcp` 2.3.0 runs `FuncMetadata.pre_parse_json` before our validation. It applies to
-  every parameter whose annotation is not `str`, and all three of ours are `Any`. A string argument that parses as
-  JSON `null`, an array or an object is replaced by the parsed value. Strings that parse to a JSON string, number or
-  boolean stay as they are. Consequences, as reproduced:
-  - `category: "null"` becomes `None`. The result is an unfiltered search, audited as `category=-`, exactly like an
-    omitted category. It returns nothing that omitting the filter would not return, and every other check still runs,
-    but it is not the `invalid_category` refusal the advertised schema implies.
-  - `query` or `k` given as `"null"`, `"[...]"` or `"{...}"` is still refused (`invalid_query` / `invalid_k`).
-    The audit then reports the parsed value's metadata, for example `query_chars=0` for `query: "null"`.
-  - `k: "3"` stays a string and is refused.
-
-  No rewrite bypasses validation, reaches retrieval with a wrong type, or echoes input. Low severity, a contract
-  precision issue; a follow-up could disable pre-parsing for this tool.
+- **SDK argument pre-parsing (resolved for `search_runbooks` by issue #24, see the ADR-7B-2 second addendum).**
+  `mcp` 2.3.0 runs `FuncMetadata.pre_parse_json` before a tool body. It applies to every parameter whose annotation is
+  not `str`. A string argument that parses as JSON `null`, an array or an object is replaced by the parsed value.
+  Until #24, `category: "null"` (also `" null"`, `"null "`) therefore became `None`: an unfiltered search, audited as
+  `category=-`, where the schema promises `invalid_category`; and `query: "null"` was audited as `query_chars=0`.
+  `search_runbooks` now receives the raw wire values. Still open, out of scope for #24: the legacy tools keep the SDK
+  behaviour, so `get_incident` / `get_rollback_proposals` with `incident_id: "null"` (annotation `str | None`) still
+  resolve to the default incident, exactly as an omitted `incident_id` does.
 - **Raw legacy arguments in the audit (resolved forward-only by issue #27).** New rows store each identifier either
   verbatim, when it fully matches its strict grammar, or as an `h:<16 hex>.<n>` handle (section 5). Residuals:
   - Rows written before #27 are not rewritten.
