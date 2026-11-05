@@ -1,7 +1,7 @@
 # Phase 7C roadmap: from a hardened MCP server to a bounded, verifiable Cominty evaluation
 
 **Status:** plan only. Nothing in sections 3–5 is implemented by this document. **G1–G5 are unapproved.**
-**Baseline:** `main` at `64f582dc39298f721b5f883178e1408d8a7a774b` (PR #29 squash-merged on 2026-11-05).
+**Baseline:** `main` at `64f582dc39298f721b5f883178e1408d8a7a774b` (PR #29 squash-merged on 2026-11-05); status rows updated for `8380eef` (PR #30).
 **Supersedes:** the design draft `docs/PHASE_7C_ROADMAP.md` at commit `1ae0cef` on `origin/claude/nifty-lamport-nympqh`
 (baseline `2ee50c8`, before #22/#23/#27). That draft was never merged; its design sections (agent instructions,
 supervised evaluation, success and failure conditions, gates) remain the reference and are summarized, not repeated,
@@ -18,7 +18,8 @@ unless the owner decides otherwise.
 | Caller suffix encoded and validated (#22) | Merged | PR #26 |
 | Rejected arguments never echoed; refusals audited (#23) | Merged, #23 closed after verification | PR #28 (`87ed392`) |
 | Legacy tool arguments encoded in new audit rows, forward-only (#27) | Merged; #27 closed after verification on `main` | PR #29 (`64f582d`), post-merge CI run 41978415730 |
-| `category: "null"` no longer becomes an unfiltered search (#24) | Open PR #30, not merged (owner review) | branch `claude/phase-7c-strict-category-validation` |
+| `category: "null"` no longer becomes an unfiltered search (#24) | Merged; #24 closed after verification on `main` | PR #30 (`8380eef`), post-merge CI run 41995789453 |
+| Citation ledger and structural checker (items 1–2) | Implemented and locally verified on a feature branch; **not merged** | branch `claude/phase-7c-citation-ledger`, `docs/PHASE_7C_CITATION_LEDGER.md` there |
 | OAuth least privilege (#25) | ADR proposed, not implemented (G5) | `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` |
 | Operational MCP server runs current `main` | **No** (G1). It predates #21/#22/#23/#27, so it serves neither `search_runbooks` nor the audit hardening. | read-only `ps` on 2026-11-05: `app.mcp_server` started 2026-10-28; the PRs merged 2026-11-04/05. No tunnel process was running. |
 | Operational audit DB holds pre-#27 raw-JSON `tool_call` rows | **Expected by construction** (rows written before #27, including the 2026-10-23 TEST-UI session). The DB was not opened for this plan. | not migrated (owner decision, item 10) |
@@ -189,7 +190,7 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 2. Pre-#27 raw-JSON rows in the live audit table and their exposure via the unauthenticated `/api/dashboard` feed
    (loopback today) — owner decision (item 10).
 3. Unkeyed `h:` handle vs HMAC vs drop — owner decision (#27 residual).
-4. #24 (PR #30) not yet reviewed and merged.
+4. ~~#24~~ resolved by PR #30 (`8380eef`).
 5. #25: no server-side least privilege yet; any token can call write-capable tools (approval still enforced).
 6. Token refresh by Cominty never observed; a mid-window refresh failure is a stop condition.
 7. Stale tool counts and status: `docs/COMINTY_SETUP.md:50,69` ("8 tools"), and `CLAUDE.md` ("42 tests", "8 tools",
