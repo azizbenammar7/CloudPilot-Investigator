@@ -445,3 +445,15 @@ def test_a_validation_location_outside_the_schema_is_never_named(monkeypatch):
     [row] = rows("tool_call_rejected")
     assert row["detail"] == "get_incident reason=invalid_arguments fields=- client=- session=- rpc=-"
     assert "fake_secret" not in json.dumps(rows())
+
+
+def test_a_rejection_suppresses_the_chained_validation_text():
+    """Independent review of #28 (Low): without `from None` every test above still passed, because the SDK logs only
+    str(exc). The suppressed context still holds pydantic's `input_value=<secret>`. Any traceback, `exc_info` log or
+    span `record_exception` would print it. Pin the suppression so such a change cannot leak values unnoticed."""
+    with pytest.raises(ToolError) as caught:
+        asyncio.run(mcp.call_tool("get_incident", {"incident_id": {"api_key": SECRET}}))
+    assert str(caught.value) == "Invalid arguments for get_incident: incident_id"
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__ is True
+    import traceback
+    assert SECRET not in "".join(traceback.format_exception(caught.value))
