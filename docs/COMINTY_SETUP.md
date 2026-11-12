@@ -47,7 +47,7 @@ The verified October 25 INC-1042 run used eight tools. The separate October 28 I
 | OAuth client ID | value of `CLOUDPILOT_MCP_OAUTH_CLIENT_ID` |
 | OAuth client secret | value of `CLOUDPILOT_MCP_OAUTH_CLIENT_SECRET` |
 
-When Cominty opens the CloudPilot consent page, enter the administrator token and click Approve. Cominty should then list 8 tools. Listing tools is not audited; every tool call is.
+When Cominty opens the CloudPilot consent page, enter the administrator token and click Approve. Cominty should then list the tools the server registers: 11 on current `main` (`search_runbooks` was added in Phase 7B; a server process started before that lists 10). Listing tools is not audited; every tool call is.
 
 **ngrok free tier** (your account's free static domain, kept only in `.env` as `CLOUDPILOT_MCP_PUBLIC_URL`; installed with `brew install ngrok`, v3.39.13):
 
@@ -66,7 +66,7 @@ When Cominty opens the CloudPilot consent page, enter the administrator token an
 - The completed live run verifies this account's custom self-hosted MCP connection using OAuth. General availability and behavior on other accounts were not independently tested.
 - The MCP hub calls out from static IP `52.212.77.212` (eu-west-1) — usable to IP-allowlist our MCP endpoint.
 - Pricing page claims execution is billed per run (EUR 0.30/run at time of reading) plus model tokens; verify on your account before running.
-- **Verified locally**: `python -m app.mcp_server` serves streamable HTTP at `http://127.0.0.1:8001/mcp`; the official MCP client lists all 8 tools and calls them; every call is written to the `audit` table as `tool_call`.
+- **Verified locally** (October 25, eight tools at the time; current `main` registers 11): `python -m app.mcp_server` serves streamable HTTP at `http://127.0.0.1:8001/mcp`; the official MCP client lists all registered tools and calls them; every call is written to the `audit` table as `tool_call`.
 - **Validated on this account**: agent creation, custom OAuth MCP connection, real Cominty `chat.start` and `chat.send`, tool calls, and reported usage/cost fields. The SDK cost record has no currency; see [execution evidence](LIVE_EXECUTION.md).
 
 ### Non-negotiable scope

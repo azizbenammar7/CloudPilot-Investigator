@@ -37,7 +37,7 @@ The [supervised reviewer mode](docs/SUPERVISED_REVIEWER_MODE.md) is a separate, 
 | Layer | Implementation |
 | --- | --- |
 | Agent orchestration | Cominty Managed Agent via `cominty-sdk==1.1.0` |
-| Agent tools | Python MCP server, ten tools, OAuth 2.1 authorization code with PKCE |
+| Agent tools | Python MCP server, eleven tools, OAuth 2.1 authorization code with PKCE |
 | Application API | FastAPI, agent run persistence, approval endpoint |
 | Reviewer UI | React, TypeScript, Vite |
 | Sandbox | SQLite incident, service, deployment, proposal, run, and audit records |
@@ -54,6 +54,7 @@ The [supervised reviewer mode](docs/SUPERVISED_REVIEWER_MODE.md) is a separate, 
 | `verify_service_health` | Read the post-action service state |
 | `assess_remediation` | Read the deterministic rollback suitability assessment and missing evidence |
 | `record_no_action` | Persist a diagnostic or abstention decision without changing service state |
+| `search_runbooks` | Read-only search of synthetic runbooks; returns a citation-bearing grounding packet or a refusal (Phase 7B; no Cominty agent has called it yet) |
 
 MCP uses protected-resource discovery, OAuth authorization code and PKCE, registered redirect validation, scoped access, hashed tokens, and Host/Origin checks. Unauthorized `/mcp` requests return HTTP 401. The dashboard uses a separate admin token for the reviewer action. The token is entered locally in a masked field and is not part of the agent's tool list. The store enforces the approval gate and records proposal, execution, and MCP audit events. See [setup](docs/COMINTY_SETUP.md) for configuration and [final review](docs/FINAL_REVIEW.md) for security scope and limitations.
 
@@ -97,7 +98,9 @@ The command writes `report.json` and `report.md`. Local duration is measured; bi
 
 ## RAG Incident Knowledge Engine (Phase 7A)
 
-The [offline knowledge engine](docs/PHASE_7A_RAG_KNOWLEDGE_ENGINE.md) retrieves 20 clearly synthetic runbooks with versioned citations, and refuses to answer when nothing relevant is found. Retrieved text is untrusted data with no code path to approvals, policy, OAuth or MCP tools. **It is not connected to any agent**, adds no MCP tool, and generates no answers.
+The [offline knowledge engine](docs/PHASE_7A_RAG_KNOWLEDGE_ENGINE.md) retrieves 20 clearly synthetic runbooks with versioned citations, and refuses to answer when nothing relevant is found. Retrieved text is untrusted data with no code path to approvals, policy or OAuth, and the engine generates no answers.
+
+Phase 7B exposes it as the read-only `search_runbooks` MCP tool ([design and tests](docs/PHASE_7B_RUNBOOK_SEARCH.md)). The tool is merged and tested offline over loopback OAuth only. The operational MCP server was started before it was merged and does not serve it, and **no Cominty agent has called it**. Runbook text is guidance, never incident evidence or approval.
 
 ```bash
 python scripts/knowledge.py search "TLS certificate expiration" --k 3
