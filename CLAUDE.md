@@ -34,7 +34,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2069 passed, 1 skipped (Phase 7C A1)
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2139 passed, 1 skipped (7C A1 + Phase 2.1)
 .venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
@@ -50,6 +50,7 @@ npm run dev           # 127.0.0.1:5173, proxies /api to :8000
 backend/.venv/bin/python scripts/evaluate_safety.py --minimum-pass-rate 100   # 26/26
 backend/.venv/bin/python scripts/evaluate_agent.py --output-dir <tmp>         # 13/13 deterministic fixtures
 backend/.venv/bin/python scripts/evaluate_rag.py --check --output-dir <tmp>   # retrieval benchmark gate
+backend/.venv/bin/python scripts/evaluate_citations.py                       # 45/45 citation fixtures; writes only with --output
 ```
 
 ## Rules
@@ -102,6 +103,9 @@ Not verified / blocked on the owner (gates G1–G5 in `docs/PHASE_7C_ROADMAP.md`
 6. Agent-run ↔ MCP-call correlation is a best-effort time window; SDK `ToolCall` events are hints, not proof.
 7. Branch `claude/phase-7c-citation-ledger`, cited by PR #31 as holding the ledger/checker, does **not** exist on
    `origin` (checked 2026-11-12). Treat that work as unavailable until the owner locates it.
+8. Phase 2.1 (local): `app/citation_check.py` checks only that runbook citations in report text resolve against the
+   index; `scripts/evaluate_citations.py` scores it on synthetic fixtures. Offline library only: not an MCP tool, not an
+   API route, no provenance (that is the Phase 2.2 ledger, not started). `docs/PHASE_2_1_CITATION_VALIDATION.md`.
 
 Retrieval limits: BM25 with gate 0.35; held-out paraphrase R@5 is 0.1 (`docs/RAG_EVALUATION_RESULTS.md`). BGE and
 synonym results in `docs/PHASE_7A2_DEVELOPMENT_RESULTS.md` are development-only, not a held-out claim.
