@@ -124,8 +124,10 @@ In separate terminals from the repository root:
 ```bash
 cd backend && .venv/bin/uvicorn app.api:app --host 127.0.0.1 --port 8000 --env-file ../.env
 cd backend && .venv/bin/python -m app.mcp_server
-cd frontend && npm run dev -- --host 127.0.0.1
+cd frontend && npm run dev
 ```
+
+Every local service binds loopback by default: the API (uvicorn's default, given explicitly above), the MCP server (enforced in code), the Vite dev and preview servers (`127.0.0.1` in `frontend/package.json`; both proxy `/api` to the API), and the trace explorer. Passing `--host 0.0.0.0` to any of them makes it, and through the Vite proxy the API, reachable from the local network. The HTTPS tunnel is the only intended public path, and it forwards to MCP only.
 
 Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's masked reviewer field. Cominty's hosted agent also requires a reachable authenticated HTTPS MCP endpoint; follow [the tunnel and OAuth setup guide](docs/COMINTY_SETUP.md) only in a sandbox you intend to expose. `scripts/preflight.py` checks a fresh investigation setup and expects an open incident; it is not a pass/fail test for this intentionally completed sandbox.
 

@@ -32,7 +32,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
 PYTHONPATH=. .venv/bin/pytest -q                                   # 2043 passed, 1 skipped (task 1.1)
-.venv/bin/uvicorn app.api:app --reload --port 8000 --env-file ../.env
+.venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
 # frontend
@@ -41,7 +41,7 @@ npm install
 npx tsc -b            # typecheck
 npm run build         # tsc + vite build
 npm test              # vitest unit tests
-npm run dev           # :5173, proxies /api to :8000
+npm run dev           # 127.0.0.1:5173, proxies /api to :8000
 
 # offline evaluations (repo root; no Cominty calls). CI also requires the checked-in reports to stay byte-identical.
 backend/.venv/bin/python scripts/evaluate_safety.py --minimum-pass-rate 100   # 26/26

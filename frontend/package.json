@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "build:demo": "tsc --noEmit -p demo/tsconfig.json && vite build --config vite.demo.config.ts",
     "build:reviewer": "tsc --noEmit -p reviewer/tsconfig.json && vite build --config vite.reviewer.config.ts",
@@ -15,7 +15,7 @@
     "preview:demo": "vite preview --config vite.demo.config.ts --host 127.0.0.1",
     "test:demo": "npm run build:demo && playwright test --config demo/playwright.config.ts",
     "test": "vitest run src",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
