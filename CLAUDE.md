@@ -22,6 +22,9 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 - Actors: `system`, `mcp-agent` (anything arriving through the MCP server), `human-reviewer` (approval route),
   `local-test` (`/api/test/proposal`), `backend` (agent-run bookkeeping). Never label non-agent writes as agent writes.
 - `decide_proposal` (approve/reject) must **never** be exposed as an MCP tool. `tests/test_mcp.py` enforces this.
+- Every MCP tool must be classified `read` or `write` in `app/tool_access.py`; `build_server` refuses an unclassified
+  tool. The served server filters tools per OAuth client (operator: all; knowledge: read; anyone else: none).
+  `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`.
 - `api.py` persists each Cominty run to `agent_runs` (thread id, trace, status). Continuations are only allowed
   for thread ids in that table. One agent run at a time (`_agent_lock`) to protect credits.
 
@@ -31,7 +34,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2043 passed, 1 skipped (task 1.1)
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2069 passed, 1 skipped (Phase 7C A1)
 .venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
@@ -87,8 +90,10 @@ Not verified / blocked on the owner (gates G1–G5 in `docs/PHASE_7C_ROADMAP.md`
 1. The operational MCP server was started 2026-10-28 and predates PRs #21/#26/#28/#29/#30: it does not serve
    `search_runbooks` or the audit hardening. Restarting it is G1.
 2. No Cominty agent has called `search_runbooks`. Any "RAG-powered agent" claim needs G1→G3 and a capped G4 run.
-3. Least privilege (#25): one OAuth scope grants every tool to every token holder. ADR option A (per-client allowlist,
-   default deny) is proposed in PR #31, not implemented (G5).
+3. Least privilege (#25): ADR option A is implemented locally as Phase 7C A1 (`app/tool_access.py`,
+   `tests/test_mcp_tool_authorization.py`): per-client tool lists on tools/list, tools/call and schema lookup, default
+   deny, revocation by configuration. Offline only: the operational server does not run it (G1), and a knowledge client
+   exists only programmatically; configuring one and the consent text are A2 (G5).
 4. Task 1.1 (local, not deployed): `/api/dashboard` without a token returns only `store.public_audit_summary()`
    ({id, at, actor, action}, allowlisted); details need the admin token via `/api/audit`
    (`tests/test_dashboard_audit_privacy.py`). The running API is unchanged until the owner restarts it. The live audit DB
