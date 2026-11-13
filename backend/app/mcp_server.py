@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
-from . import runbook_search, store, reviewer_session, telemetry
+from . import runbook_search, store, reviewer_session, telemetry, tool_access
 from .runbook_search import CATEGORIES  # the knowledge package is reached only through this read-only adapter
 from .mcp_auth import AuthConfig, CloudPilotOAuthProvider, ConfigError, LOOPBACK, SecurityMiddleware, load_config
 
@@ -217,6 +217,14 @@ def raw_argument_metadata(metadata) -> RawArgumentsMetadata:
     return RawArgumentsMetadata(**{name: getattr(metadata, name) for name in FuncMetadata.model_fields})
 
 
+# Phase 7C A1: the per-client tool policy overrides MCPServer.list_tools and .call_tool (public methods) and
+# MCPServer._tool_input_schema (private). The SDK hands that private method to the low-level server as
+# `get_tool_input_schema`, which validates Mcp-Param-* headers on the 2026-07-28 protocol before call_tool runs; without
+# the override a hidden tool's schema would answer differently from a missing tool's. build_server refuses to install the
+# policy on any other SDK version, and checks that the low-level server really calls the override.
+TOOL_POLICY_SDK_VERSIONS = ("2.3.0",)
+
+
 class StrictMCPServer(MCPServer):
     """Every refusal before dispatch (issue #23) is one of three fixed templates built only from server-side names:
          Unknown tool
@@ -224,13 +232,47 @@ class StrictMCPServer(MCPServer):
          Invalid arguments for <tool>[: <declared names>]
     The SDK's own texts are never passed on: `Unknown tool: <requested name>` and pydantic's `input_value=<value>`
     (for a missing argument, the whole argument object) both copy caller data into the result. Each refusal writes one
-    allowlisted `tool_call_rejected` audit row; if that write fails the call is still refused and never dispatched."""
+    allowlisted `tool_call_rejected` audit row; if that write fails the call is still refused and never dispatched.
+
+    With a `tool_policy` (every server built for serving, see build_server), each caller sees and can call only the
+    tools of its OAuth client's profile (app/tool_access.py). The client id comes from the validated access token in the
+    SDK's auth context, never from headers or arguments; no token means no tools. A tool outside the profile is absent
+    from tools/list, has no input schema, and is refused as "Unknown tool" before its arguments are even read, so it is
+    indistinguishable from a tool that does not exist. Without a policy (the in-process `mcp` below, never served) every
+    tool is visible."""
+
+    def __init__(self, *args, tool_policy: tool_access.ToolPolicy | None = None, **kwargs):
+        self._tool_policy = tool_policy
+        super().__init__(*args, **kwargs)
+
+    def _permitted_tools(self) -> frozenset[str] | None:
+        """None: unfiltered in-process server. Otherwise the tools of the authenticated client (empty without one)."""
+        if self._tool_policy is None:
+            return None
+        token = get_access_token()
+        return self._tool_policy.tools_for(token.client_id if token is not None else None)
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        permitted = self._permitted_tools()
+        return tools if permitted is None else [tool for tool in tools if tool.name in permitted]
+
+    def _tool_input_schema(self, name):
+        permitted = self._permitted_tools()
+        if permitted is not None and name not in permitted:
+            return None  # exactly what the SDK returns for a tool that does not exist
+        return super()._tool_input_schema(name)
 
     async def call_tool(self, name, arguments, context=None):
         with telemetry.span("mcp.tool.invoke", tool_name=name) as current:
             tool = self._tool_manager.get_tool(name) if type(name) is str else None
             if tool is None:
                 await self._reject(context, None, "unknown_tool", (), current)
+                raise ToolError("Unknown tool")
+            permitted = self._permitted_tools()
+            if permitted is not None and name not in permitted:
+                # Before argument checks and dispatch: no tool code, store write or schema detail is reached.
+                await self._reject(context, name, "forbidden_tool", (), current)
                 raise ToolError("Unknown tool")
             declared = tool.parameters.get("properties", {})
             if not isinstance(arguments, dict):  # only in-process callers can get here; the wire layer refuses it
@@ -270,12 +312,22 @@ class StrictMCPServer(MCPServer):
 
 
 def build_server(auth: AuthConfig | None = None) -> MCPServer:
-    """Same tools either way. Without auth the server is only for in-process use (tests); it is never served."""
+    """Same tools either way. Without auth the server is only for in-process use (tests, Agent Lab): no OAuth and no
+    tool policy, and it is never served. With auth, the per-client tool policy is always installed."""
+    missing = tool_access.unclassified(tool.__name__ for tool in TOOLS)
+    if missing:
+        raise RuntimeError("MCP tools without an access classification in app/tool_access.py: " + ", ".join(missing))
     if auth is None:
         server = StrictMCPServer("cloudpilot-sandbox")
     else:
+        if importlib.metadata.version("mcp") not in TOOL_POLICY_SDK_VERSIONS:
+            raise RuntimeError("The MCP tool policy is not reviewed for this MCP SDK version (Phase 7C A1)")
         provider = CloudPilotOAuthProvider(auth)
-        server = StrictMCPServer("cloudpilot-sandbox", auth_server_provider=provider, auth=auth.auth_settings())
+        server = StrictMCPServer("cloudpilot-sandbox", auth_server_provider=provider, auth=auth.auth_settings(),
+                                 tool_policy=tool_access.ToolPolicy(auth.client_profiles()))
+        lookup = getattr(server._lowlevel_server, "get_tool_input_schema", None)
+        if getattr(lookup, "__func__", None) is not StrictMCPServer._tool_input_schema:
+            raise RuntimeError("The MCP SDK does not route schema lookups through the tool policy (Phase 7C A1)")
         provider.add_routes(server)
     for tool in TOOLS:
         server.tool(annotations=ANNOTATIONS.get(tool.__name__))(tool)
@@ -306,6 +358,8 @@ def log_config() -> dict:
 
 
 def create_http_app(auth: AuthConfig):
+    if not isinstance(auth, AuthConfig):  # the served app is never the unauthenticated, unfiltered in-process server
+        raise TypeError("The served MCP app requires an AuthConfig")
     telemetry.configure_from_env()
     runbook_search.default_service()  # build the index at start-up; a failure is retried per call and fails closed
     app = build_server(auth).streamable_http_app(transport_security=auth.transport_security())

@@ -523,7 +523,9 @@ def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER) -> 
 #   "<tool|-> reason=<reason> fields=<declared argument names|-> client=… session=… rpc=…"
 # The tool is "-" for an unknown tool (its requested name is caller text and is never stored), and `fields` lists only
 # declared argument names for invalid_arguments. Argument values and unexpected argument names are never stored.
-_REJECTION_REASONS = ("unknown_tool", "unexpected_arguments", "invalid_arguments")
+# forbidden_tool (Phase 7C A1): a registered tool outside the caller's profile (app/tool_access.py). The row names the
+# server-side tool; the caller itself only ever sees "Unknown tool", exactly as for a tool that does not exist.
+_REJECTION_REASONS = ("unknown_tool", "unexpected_arguments", "invalid_arguments", "forbidden_tool")
 _SERVER_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
