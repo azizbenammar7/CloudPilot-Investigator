@@ -1,0 +1,531 @@
+{
+  "schema": "cloudpilot.citation_fixtures/v1",
+  "note": "Synthetic, hand-labelled reports for citation-reference validation only. Labels say whether a cited identifier resolves against the runbook corpus; they say nothing about relevance, factual support or agent accuracy. Not derived from, and never tuned on, the RAG sealed holdout.",
+  "fixtures": [
+    {
+      "id": "valid-bracketed",
+      "category": "valid",
+      "report": "DNS lookups fail intermittently [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        }
+      ]
+    },
+    {
+      "id": "valid-markdown-wrapped",
+      "category": "valid",
+      "report": "See `RB-LAT-P95-001@1.2.0#diagnostic-procedures:01` and **RB-TLS-CERT-001@1.3.0#safe-recommended-actions:01**.",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        }
+      ]
+    },
+    {
+      "id": "valid-trailing-punctuation",
+      "category": "valid",
+      "report": "Per RB-APP-TIMEOUT-001@3.0.0#preconditions:01: confirm the timeout first. Also RB-DB-POOL-002@2.0.0#diagnostic-procedures:01.",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        }
+      ]
+    },
+    {
+      "id": "valid-unicode-quotes",
+      "category": "valid",
+      "report": "Quoted \u201cRB-DNS-RESOLVE-001@1.5.0#preconditions:01\u201d as reference.",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        }
+      ]
+    },
+    {
+      "id": "valid-superseded-document",
+      "category": "valid",
+      "report": "Historic guidance RB-DB-POOL-001@1.3.0#symptoms:01 is retained.",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved",
+          "notes": [
+            "superseded_document"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-document-number",
+      "category": "unknown_id",
+      "report": "RB-DNS-RESOLVE-009@1.5.0#symptoms:01 says to flush caches.",
+      "expected": [
+        {
+          "status": "unknown",
+          "reason": "unknown_document"
+        }
+      ]
+    },
+    {
+      "id": "unknown-invented-family",
+      "category": "unknown_id",
+      "report": "Per RB-QUANTUM-FLUX-001@1.0.0#symptoms:01 the flux is unstable.",
+      "expected": [
+        {
+          "status": "unknown",
+          "reason": "unknown_document"
+        }
+      ]
+    },
+    {
+      "id": "malformed-short-version",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-RESOLVE-001@1.5#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-missing-fragment",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-RESOLVE-001@1.5.0 is relevant.",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-missing-version",
+      "category": "malformed_syntax",
+      "report": "See RB-DNS-RESOLVE-001#symptoms:01.",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-one-digit-ordinal",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:1",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-uppercase-section",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#Symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-lowercase-document",
+      "category": "malformed_syntax",
+      "report": "rb-dns-resolve-001@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-trailing-garbage",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01x",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-url-embedded",
+      "category": "malformed_syntax",
+      "report": "https://wiki.example/RB-DNS-RESOLVE-001@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "malformed-zero-width-space",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-RE\u200bSOLVE-001@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "lookalike_characters"
+        }
+      ]
+    },
+    {
+      "id": "malformed-fullwidth-letters",
+      "category": "malformed_syntax",
+      "report": "\uff32\uff22-DNS-RESOLVE-001@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "lookalike_characters"
+        }
+      ]
+    },
+    {
+      "id": "malformed-unicode-hyphen",
+      "category": "malformed_syntax",
+      "report": "RB\u2010DNS\u2010RESOLVE\u2010001@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "lookalike_characters"
+        }
+      ]
+    },
+    {
+      "id": "malformed-cyrillic-letter",
+      "category": "malformed_syntax",
+      "report": "RB-DNS-R\u0415SOLVE-001@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "altered-version-older",
+      "category": "altered_identifier",
+      "report": "RB-DNS-RESOLVE-001@1.4.0#symptoms:01",
+      "expected": [
+        {
+          "status": "inconsistent",
+          "reason": "version_mismatch"
+        }
+      ]
+    },
+    {
+      "id": "altered-version-newer",
+      "category": "altered_identifier",
+      "report": "RB-LAT-P95-001@9.9.9#symptoms:01",
+      "expected": [
+        {
+          "status": "inconsistent",
+          "reason": "version_mismatch"
+        }
+      ]
+    },
+    {
+      "id": "altered-section-typo",
+      "category": "altered_identifier",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptom:01",
+      "expected": [
+        {
+          "status": "inconsistent",
+          "reason": "unknown_section"
+        }
+      ]
+    },
+    {
+      "id": "altered-section-invented",
+      "category": "altered_identifier",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#root-cause:01",
+      "expected": [
+        {
+          "status": "inconsistent",
+          "reason": "unknown_section"
+        }
+      ]
+    },
+    {
+      "id": "altered-ordinal",
+      "category": "altered_identifier",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:02",
+      "expected": [
+        {
+          "status": "inconsistent",
+          "reason": "unknown_ordinal"
+        }
+      ]
+    },
+    {
+      "id": "altered-ordinal-noncanonical",
+      "category": "altered_identifier",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:001",
+      "expected": [
+        {
+          "status": "inconsistent",
+          "reason": "noncanonical_ordinal"
+        }
+      ]
+    },
+    {
+      "id": "altered-document-id",
+      "category": "altered_identifier",
+      "report": "RB-DNS-RESOLVE-002@1.5.0#symptoms:01",
+      "expected": [
+        {
+          "status": "unknown",
+          "reason": "unknown_document"
+        }
+      ]
+    },
+    {
+      "id": "duplicate-valid",
+      "category": "duplicate",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01 first. Again RB-DNS-RESOLVE-001@1.5.0#symptoms:01. And once more (RB-DNS-RESOLVE-001@1.5.0#symptoms:01).",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        }
+      ]
+    },
+    {
+      "id": "duplicate-mixed",
+      "category": "duplicate",
+      "report": "RB-LAT-P95-001@1.2.0#diagnostic-procedures:01; RB-FAKE-DOC-404@1.0.0#symptoms:01; RB-LAT-P95-001@1.2.0#diagnostic-procedures:01; RB-FAKE-DOC-404@1.0.0#symptoms:01",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "unknown",
+          "reason": "unknown_document"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "unknown",
+          "reason": "unknown_document"
+        }
+      ]
+    },
+    {
+      "id": "multiple-mixed-report",
+      "category": "multiple",
+      "report": "Summary: checkout p95 rose to 4800 ms after the deploy.\n\nEvidence: retries amplify latency (RB-LAT-P95-001@1.2.0#diagnostic-procedures:01). Timeouts were lowered (RB-APP-TIMEOUT-001@3.0.0#preconditions:01).\nDNS was ruled out per RB-DNS-RESOLVE-001@1.4.0#symptoms:01 and RB-NET-CONNECT-009@1.0.0#symptoms:01.\nNext step: RB-DEPLOY-REGRESSION-001@2.2.0#safe-recommended-actions:1 (needs approval).",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "inconsistent",
+          "reason": "version_mismatch"
+        },
+        {
+          "status": "unknown",
+          "reason": "unknown_document"
+        },
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ]
+    },
+    {
+      "id": "multiple-delimited-list",
+      "category": "multiple",
+      "report": "Sources: (RB-DNS-RESOLVE-001@1.5.0#symptoms:01, RB-LAT-P95-001@1.2.0#diagnostic-procedures:01; RB-TLS-CERT-001@1.3.0#safe-recommended-actions:01|RB-APP-TIMEOUT-001@3.0.0#preconditions:01)",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "valid",
+          "reason": "resolved"
+        }
+      ]
+    },
+    {
+      "id": "empty-report",
+      "category": "empty_or_none",
+      "report": "",
+      "expected": []
+    },
+    {
+      "id": "whitespace-report",
+      "category": "empty_or_none",
+      "report": "  \n\t  ",
+      "expected": []
+    },
+    {
+      "id": "no-citations",
+      "category": "empty_or_none",
+      "report": "Checkout latency increased after the 14:02 deploy; rollback is proposed for review.",
+      "expected": []
+    },
+    {
+      "id": "lookalike-emails",
+      "category": "lookalike_text",
+      "report": "Contact sre-oncall@example.com or alice@example.com.",
+      "expected": []
+    },
+    {
+      "id": "lookalike-bare-document-id",
+      "category": "lookalike_text",
+      "report": "Background reading: RB-DNS-RESOLVE-001 (no chunk cited).",
+      "expected": []
+    },
+    {
+      "id": "lookalike-version-and-anchor",
+      "category": "lookalike_text",
+      "report": "Upgrade to 1.5.0, see #symptoms:01 or issue #24; ping @oncall.",
+      "expected": []
+    },
+    {
+      "id": "lookalike-release-tag",
+      "category": "lookalike_text",
+      "report": "Deployed v2.0.0@prod#hotfix:12 at 14:02:07.",
+      "expected": []
+    },
+    {
+      "id": "lookalike-markdown-headings",
+      "category": "lookalike_text",
+      "report": "## Symptoms\n# Heading\nC# and F# are languages.",
+      "expected": []
+    },
+    {
+      "id": "input-null",
+      "category": "bad_input_type",
+      "report": null,
+      "expected": [],
+      "input_errors": [
+        "report_not_text"
+      ]
+    },
+    {
+      "id": "input-number",
+      "category": "bad_input_type",
+      "report": 42,
+      "expected": [],
+      "input_errors": [
+        "report_not_text"
+      ]
+    },
+    {
+      "id": "input-list",
+      "category": "bad_input_type",
+      "report": [
+        "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+      ],
+      "expected": [],
+      "input_errors": [
+        "report_not_text"
+      ]
+    },
+    {
+      "id": "input-object",
+      "category": "bad_input_type",
+      "report": {
+        "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+      },
+      "expected": [],
+      "input_errors": [
+        "report_not_text"
+      ]
+    },
+    {
+      "id": "source-unavailable",
+      "category": "source_failure",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01 and RB-DNS-RESOLVE-001@1.5#symptoms:01",
+      "expected": [
+        {
+          "status": "unverifiable",
+          "reason": "source_unavailable"
+        },
+        {
+          "status": "malformed",
+          "reason": "syntax"
+        }
+      ],
+      "source": "unavailable"
+    },
+    {
+      "id": "source-set-mismatch",
+      "category": "source_failure",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01 and RB-QUANTUM-FLUX-001@1.0.0#symptoms:01",
+      "expected": [
+        {
+          "status": "unverifiable",
+          "reason": "source_set_mismatch"
+        },
+        {
+          "status": "unverifiable",
+          "reason": "source_set_mismatch"
+        }
+      ],
+      "expected_fingerprint": "other"
+    },
+    {
+      "id": "source-set-asserted-current",
+      "category": "source_failure",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01 and RB-DNS-RESOLVE-001@1.4.0#symptoms:01",
+      "expected": [
+        {
+          "status": "valid",
+          "reason": "resolved"
+        },
+        {
+          "status": "inconsistent",
+          "reason": "version_mismatch"
+        }
+      ],
+      "expected_fingerprint": "current"
+    }
+  ]
+}
