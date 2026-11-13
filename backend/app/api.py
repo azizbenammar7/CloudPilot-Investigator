@@ -92,9 +92,12 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", 
 def require_admin(x_demo_token: str | None = Header(default=None)):
     import secrets
     configured = os.getenv("CLOUDPILOT_REVIEWER_TOKEN" if reviewer_session.enabled() else "CLOUDPILOT_ADMIN_TOKEN")
-    if not configured:
+    # A blank or whitespace-only setting is "not configured": nothing a client sends can match it.
+    if not configured or not configured.strip():
         raise HTTPException(503, "Administrator action token not configured")
-    if not x_demo_token or not secrets.compare_digest(x_demo_token, configured):
+    # Compared as bytes: compare_digest refuses non-ASCII str, which turned a malformed header into a 500.
+    # Header values arrive latin-1 decoded, so encode them back the same way; the setting is encoded as UTF-8.
+    if not x_demo_token or not secrets.compare_digest(x_demo_token.encode("latin-1", "replace"), configured.encode()):
         raise HTTPException(403, "Reviewer access required" if reviewer_session.enabled() else "Administrator token required")
     return os.getenv("CLOUDPILOT_REVIEWER_ID") if reviewer_session.enabled() else None
 
@@ -131,9 +134,15 @@ def dashboard():
         # Full agent prose, tool trace, questions and usage require reviewer access.
         latest = {key: latest[key] for key in ("id", "thread_id", "kind", "status", "outcome", "created_at")}
         latest.update(summary="", trace=[], questions=[], error=None, message_id=None)
+    # Outside reviewer mode this route has no token check, so audit rows are reduced to {id, at, actor, action}:
+    # `detail` can hold pre-#27 raw arguments and every MCP row names the OAuth client. Reviewer mode is token-gated
+    # (reviewer_gate) and keeps the full rows. Full details in normal mode: GET /api/audit with the admin token.
+    reviewer = reviewer_session.enabled()
     return {"incident":incident, "service":store.get_service(service_id), "metrics":store.get_metrics(service_id),
             "logs":store.get_logs(service_id), "deployments":store.get_deployments(service_id),
-            "proposals":store.get_proposals(incident_id), "audit":store.audit_log(),
+            "proposals":store.get_proposals(incident_id),
+            "audit":store.audit_log() if reviewer else store.public_audit_summary(),
+            "audit_scope":"full" if reviewer else "public_summary",
             "latest_run":latest}
 
 
@@ -155,8 +164,9 @@ def remediation_assessment():
 
 @app.get("/api/audit", dependencies=[Depends(require_admin)])
 def complete_audit(before_id: int | None = None):
-    if not reviewer_session.enabled():
-        raise HTTPException(404, "Reviewer mode is disabled")
+    # Full rows, `detail` included. The same token already authorizes approvals, resets and paid runs in normal mode
+    # (CLOUDPILOT_ADMIN_TOKEN) and everything in reviewer mode (CLOUDPILOT_REVIEWER_TOKEN). It fails closed: 503 when
+    # the token is unset or blank, 403 for a missing or wrong header.
     if before_id is not None and before_id < 1:
         raise HTTPException(400, "Invalid audit cursor")
     rows = store.audit_page(before_id)

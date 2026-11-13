@@ -337,6 +337,28 @@ def audit_log():
     return _many("SELECT * FROM audit ORDER BY id DESC LIMIT 50")
 
 
+# ---- Public audit summary (task 1.1) -------------------------------------------------------------------------------
+# What a caller without a token may see of the audit table outside reviewer mode. `detail`, `principal` and `run_id` are
+# never selected: rows written before issue #27 hold raw argument JSON and every MCP row names the OAuth client. The
+# selected columns are not trusted either, since an older server version may have written other values: an actor or
+# action outside these allowlists becomes "other", and a timestamp that is not this module's own format becomes None.
+PUBLIC_AUDIT_ACTORS = frozenset({"system", "mcp-agent", "human-reviewer", "local-test", "backend", "owner", "reviewer"})
+PUBLIC_AUDIT_ACTIONS = frozenset({
+    "incident_seeded", "tool_call", "tool_call_rejected", "proposal_created", "proposal_approved", "proposal_rejected",
+    "rollback_executed", "investigation_no_action", "agent_run_running", "agent_run_success", "agent_run_failed",
+    "agent_run_interrupted", "run_grant_issued", "run_grant_consumed", "reviewer_session_closed"})
+_PUBLIC_AUDIT_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?\+00:00")
+
+
+def public_audit_summary(limit: int = 50) -> list[dict]:
+    """Newest `limit` audit events as {id, at, actor, action} only. Read-only; historical rows are never changed."""
+    rows = _many("SELECT id, at, actor, action FROM audit ORDER BY id DESC LIMIT ?", (limit,))
+    return [{"id": row["id"] if type(row["id"]) is int else None,
+             "at": row["at"] if type(row["at"]) is str and _PUBLIC_AUDIT_TIME.fullmatch(row["at"]) else None,
+             "actor": row["actor"] if row["actor"] in PUBLIC_AUDIT_ACTORS else "other",
+             "action": row["action"] if row["action"] in PUBLIC_AUDIT_ACTIONS else "other"} for row in rows]
+
+
 def audit_page(before_id: int | None = None, limit: int = 100) -> list[dict]:
     if limit < 1 or limit > 100:
         raise ValueError("Audit page limit must be 1-100")

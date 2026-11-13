@@ -11,12 +11,13 @@ type Metrics = {error_rate_pct:number; p95_latency_ms:number; baseline_error_rat
 type Proposal = {id:string; incident_id:string; target_release:string; reason:string; status:string; created_at:string; updated_at:string; created_by:string};
 type Log = {at:string|null; severity:string; message:string};
 type Deployment = {version:string; deployed_at:string; change_description:string; is_stable:number};
-type Audit = {id:number; at:string; actor:string; action:string; detail:string};
+// Without a token the dashboard sends only {id, at, actor, action}; `detail` comes from GET /api/audit with the token.
+type Audit = {id:number|null; at:string|null; actor:string; action:string; detail?:string};
 type Trace = {kind:string; name?:string; status?:string; description?:string; detail?:string; event_ids?:string[]; started_at?:string|null; finished_at?:string|null};
 type Cost = {total:string; currency:string|null; input_tokens:number; cached_tokens:number; output_tokens:number; failed:boolean};
 type Question = {prompt:string; options?:string[]};
 type AgentRun = {id:number; thread_id:string|null; message_id:string|null; kind:string; status:string; outcome:string|null; summary:string; trace:Trace[]; error:string|null; cost?:Cost|null; questions?:Question[]|null; created_at:string};
-type Dashboard = {incident:Incident; service:Service; metrics:Metrics; proposals:Proposal[]; logs:Log[]; deployments:Deployment[]; audit:Audit[]; latest_run:AgentRun|null};
+type Dashboard = {incident:Incident; service:Service; metrics:Metrics; proposals:Proposal[]; logs:Log[]; deployments:Deployment[]; audit:Audit[]; audit_scope?:string; latest_run:AgentRun|null};
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const unresolved = (run:AgentRun|null) => run?.status === 'running' || run?.status === 'interrupted';
@@ -81,6 +82,7 @@ export default function App() {
   const [data,setData] = useState<Dashboard|null>(null);
   const [token,setToken] = useState('');
   const [runs,setRuns] = useState<AgentRun[]|null>(null);
+  const [auditDetails,setAuditDetails] = useState<Audit[]|null>(null);
   const [agentConfigured,setAgentConfigured] = useState(false);
   const [loading,setLoading] = useState(true);
   const [historyLoading,setHistoryLoading] = useState(false);
@@ -119,6 +121,13 @@ export default function App() {
     } catch (failure) {
       if (request === historyRequest.current) {setRuns(null); setHistoryError((failure as Error).message);}
     } finally {if (request === historyRequest.current) setHistoryLoading(false);}
+    // Audit details are optional: a failure leaves the public summary in place and never blocks run history.
+    try {
+      const audit = await api<{events?:unknown}>('/api/audit',{headers:{'X-Demo-Token':accessToken}});
+      if (request === historyRequest.current) setAuditDetails(Array.isArray(audit.events) ? audit.events as Audit[] : null);
+    } catch {
+      if (request === historyRequest.current) setAuditDetails(null);
+    }
   }, []);
 
   useEffect(() => {void refreshPublic().catch(failure => setError((failure as Error).message));}, [refreshPublic]);
@@ -143,7 +152,7 @@ export default function App() {
   const reset = async () => {
     if (!window.confirm('Reset incident sandbox? All demo approvals, proposals and audit history will be cleared.')) return;
     setBusy('Resetting sandbox…'); setError('');
-    try {await authorized('/api/reset'); setRuns(null);}
+    try {await authorized('/api/reset'); setRuns(null); setAuditDetails(null);}
     catch (failure) {setError((failure as Error).message);}
     finally {await refresh(true); setBusy('');}
   };
@@ -190,9 +199,9 @@ export default function App() {
               {!latest && <p className="helper">Agent execution requires Cominty configuration, reviewer access, and connected MCP tools.</p>}
             </section></div>
           {data.proposals.length > 0 && <section className="approval-section"><div className="section-top"><div><div className="section-overline">ACTION CONTROL</div><h2>Human approval queue</h2></div><div className="security-label"><Shield size={15}/> Approval enforced server-side</div></div>{data.proposals.map(proposal => <div className="proposal" key={proposal.id}><div className="proposal-symbol"><RotateCcw size={20}/></div><div className="proposal-body"><b>Rollback checkout-api to {proposal.target_release}</b><p>{proposal.reason}</p><small>Proposal {proposal.id} · {proposal.status.toUpperCase()} · created by {proposal.created_by} · {dateTime(proposal.created_at)}</small></div><div className="proposal-actions">{proposal.status === 'pending' ? <><button type="button" className="button decline" disabled={Boolean(busy) || !token} onClick={() => void decide(proposal,false)}><XCircle size={15}/> Reject</button><button type="button" className="button approve" disabled={Boolean(busy) || !token || blocked} onClick={() => void decide(proposal,true)}><CheckCircle2 size={15}/> Approve</button></> : <span className={'status-pill ' + (proposal.status === 'rejected' ? 'critical' : 'resolved')}>{proposal.status}</span>}</div></div>)}</section>}
-          <section className="panel evidence-panel"><div className="tabbar" aria-label="Incident evidence"><button type="button" className={tab === 'activity' ? 'active' : ''} aria-pressed={tab === 'activity'} onClick={() => setTab('activity')}><Activity size={15}/> Recent audit</button><button type="button" className={tab === 'evidence' ? 'active' : ''} aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}><Terminal size={15}/> System logs</button><button type="button" className={tab === 'deployment' ? 'active' : ''} aria-pressed={tab === 'deployment'} onClick={() => setTab('deployment')}><GitBranch size={15}/> Releases</button></div><div className="tabcontent">{tab === 'activity' ? data.audit.map(event => <div className="log-row" key={event.id}><span className="log-marker neutral"/><span className="log-main"><b>{event.action.replaceAll('_',' ')}</b><small>{event.detail} · {event.actor}</small></span><span className="log-time">{dateTime(event.at)}</span></div>) : tab === 'evidence' ? data.logs.map((log,index) => <div className="log-row" key={index}><span className={'log-marker ' + log.severity}/><span className="log-main"><b>{log.severity}</b><small>{log.message}</small></span><span className="log-time">{dateTime(log.at)}</span></div>) : data.deployments.map(deployment => <div className="log-row" key={deployment.version}><span className="log-marker neutral"/><span className="log-main"><b>{deployment.version}</b><small>{deployment.change_description}</small></span><span className="log-time">{dateTime(deployment.deployed_at)}</span></div>)}</div></section>
+          <section className="panel evidence-panel"><div className="tabbar" aria-label="Incident evidence"><button type="button" className={tab === 'activity' ? 'active' : ''} aria-pressed={tab === 'activity'} onClick={() => setTab('activity')}><Activity size={15}/> Recent audit</button><button type="button" className={tab === 'evidence' ? 'active' : ''} aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}><Terminal size={15}/> System logs</button><button type="button" className={tab === 'deployment' ? 'active' : ''} aria-pressed={tab === 'deployment'} onClick={() => setTab('deployment')}><GitBranch size={15}/> Releases</button></div><div className="tabcontent">{tab === 'activity' ? <><p className="helper" role="note">{auditDetails ? 'Protected audit details · loaded with your reviewer token.' : 'Public audit summary · event details require reviewer access.'}</p>{(auditDetails ?? data.audit).map((event,index) => <div className="log-row" key={event.id ?? `audit-${index}`}><span className="log-marker neutral"/><span className="log-main"><b>{event.action.replaceAll('_',' ')}</b><small>{auditDetails && event.detail ? `${event.detail} · ${event.actor}` : event.actor}</small></span><span className="log-time">{dateTime(event.at)}</span></div>)}</> : tab === 'evidence' ? data.logs.map((log,index) => <div className="log-row" key={index}><span className={'log-marker ' + log.severity}/><span className="log-main"><b>{log.severity}</b><small>{log.message}</small></span><span className="log-time">{dateTime(log.at)}</span></div>) : data.deployments.map(deployment => <div className="log-row" key={deployment.version}><span className="log-marker neutral"/><span className="log-main"><b>{deployment.version}</b><small>{deployment.change_description}</small></span><span className="log-time">{dateTime(deployment.deployed_at)}</span></div>)}</div></section>
         </>}
-        <section className="access-panel"><div><div className="access-title"><LockKeyhole size={17}/> Reviewer access</div><p>Required for agent runs, human decisions, and complete run history. The token stays in this browser tab’s memory.</p>{historyError && <p className="access-error" role="alert">Run history: {historyError}</p>}</div><div className="token-control"><KeyRound size={17}/><input aria-label="Demo access token" type="password" autoComplete="off" value={token} placeholder="Enter reviewer token" disabled={Boolean(busy)} onChange={event => {historyRequest.current++; setToken(event.target.value); setRuns(null); setHistoryError(''); setHistoryLoading(false);}}/><button type="button" className="button secondary" disabled={!token || historyLoading} onClick={() => void loadHistory(token)}>{historyLoading ? 'Loading…' : runs === null ? 'Unlock history' : 'Refresh history'}</button></div></section>
+        <section className="access-panel"><div><div className="access-title"><LockKeyhole size={17}/> Reviewer access</div><p>Required for agent runs, human decisions, complete run history, and audit details. The token stays in this browser tab’s memory.</p>{historyError && <p className="access-error" role="alert">Run history: {historyError}</p>}</div><div className="token-control"><KeyRound size={17}/><input aria-label="Demo access token" type="password" autoComplete="off" value={token} placeholder="Enter reviewer token" disabled={Boolean(busy)} onChange={event => {historyRequest.current++; setToken(event.target.value); setRuns(null); setAuditDetails(null); setHistoryError(''); setHistoryLoading(false);}}/><button type="button" className="button secondary" disabled={!token || historyLoading} onClick={() => void loadHistory(token)}>{historyLoading ? 'Loading…' : runs === null ? 'Unlock history' : 'Refresh history'}</button></div></section>
         {import.meta.env.DEV && <div className="dev-tools"><span>LOCAL UI TEST ONLY · DOES NOT USE COMINTY</span><button type="button" className="button secondary" disabled={Boolean(busy) || !token || blocked} onClick={() => void devSeed()}>Create sample proposal</button></div>}</>}
         {workspace === 'replay' && <IncidentReplay token={token}/>}
         {workspace === 'safety' && <><div className="workspace-intro"><div className="section-overline">POLICY GATES · RECORDED EVIDENCE</div><h1>Safety &amp; Evaluations</h1><p>Deterministic verification and offline synthetic safety cases. No paid agent run is triggered here.</p></div><EvidencePanel evidence={evidence} loading={loading} error={evidenceError}/><SafetyEvaluation/></>}

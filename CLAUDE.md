@@ -31,7 +31,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2018 passed, 1 skipped (8380eef)
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2043 passed, 1 skipped (task 1.1)
 .venv/bin/uvicorn app.api:app --reload --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
@@ -89,8 +89,10 @@ Not verified / blocked on the owner (gates G1–G5 in `docs/PHASE_7C_ROADMAP.md`
 2. No Cominty agent has called `search_runbooks`. Any "RAG-powered agent" claim needs G1→G3 and a capped G4 run.
 3. Least privilege (#25): one OAuth scope grants every tool to every token holder. ADR option A (per-client allowlist,
    default deny) is proposed in PR #31, not implemented (G5).
-4. `/api/dashboard` returns audit `detail` without a token outside reviewer mode (loopback by deployment only); the live
-   audit DB still holds pre-#27 raw-argument rows. Treatment is an owner decision (roadmap item 10).
+4. Task 1.1 (local, not deployed): `/api/dashboard` without a token returns only `store.public_audit_summary()`
+   ({id, at, actor, action}, allowlisted); details need the admin token via `/api/audit`
+   (`tests/test_dashboard_audit_privacy.py`). The running API is unchanged until the owner restarts it. The live audit DB
+   still holds pre-#27 raw-argument rows; they are no longer served without a token and are not rewritten (roadmap item 10).
 5. Cominty refreshing its 1 h MCP access token has never been observed.
 6. Agent-run ↔ MCP-call correlation is a best-effort time window; SDK `ToolCall` events are hints, not proof.
 7. Branch `claude/phase-7c-citation-ledger`, cited by PR #31 as holding the ledger/checker, does **not** exist on
