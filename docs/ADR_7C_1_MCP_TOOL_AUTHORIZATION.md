@@ -1,12 +1,12 @@
 # ADR-7C-1: Least-privilege MCP tool authorization (issue #25)
 
 **Status:** **Accepted for the offline A1 policy** (owner decisions **D2**, **D2a**, **D2b**, 2026-11-14; §9).
-Option A is implemented offline as Phase 7C A1 on PR #32 (open, CI green at `b1b6c9b`, **not merged into `main`** as
-of 2026-11-14; §10). Acceptance does **not** authorize A2 (loading a knowledge client from configuration, consent text
+Option A is implemented offline as Phase 7C A1 and merged into `main` in PR #32 (`a945edd`, 2026-11-14); §10. Merging is not
+deployment. Acceptance does **not** authorize A2 (loading a knowledge client from configuration, consent text
 naming the tool set), any operational OAuth change, deployment, an MCP server restart or a paid Cominty run: those stay
 behind G1–G5, which are all unapproved. This document changes no code, scope, client, consent text or configuration.
 **Date:** 2026-11-05; status reconciled with PR #32 on 2026-11-14. **Baseline:** `main` at
-`64f582dc39298f721b5f883178e1408d8a7a774b` (after PR #29), `mcp` 2.3.0. §1.1 is unchanged on `main` at `8380eef`.
+`64f582dc39298f721b5f883178e1408d8a7a774b` (after PR #29), `mcp` 2.3.0. §1.1 describes `main` up to `8380eef`, before A1.
 **Deciders:** repository owner. **Related:** #25, `docs/PHASE_7C_ROADMAP.md` (§3 item 9, §4), `docs/COMINTY_SETUP.md`.
 **Review:** an independent fresh-context review of an earlier draft checked every source claim. Its corrections are
 included below: PRM path, `list_tools` evidence, Cominty history, fail-closed default, no-token case, rollback
@@ -14,10 +14,11 @@ revocation, consent identity, the scope constraint in option B, gate order, reje
 
 ## 1. Context
 
-### 1.1 What the code does on `main` (read from source, not inferred)
+### 1.1 What the code did before A1 (read from source, not inferred)
 
-This table describes `main` and the operational server. Rows marked **[A1]** are changed by Phase 7C A1 on PR #32,
-which is not merged; §10 lists what A1 changes and how it is tested.
+This table describes `main` before A1 (`8380eef`) and the operational server, which still runs pre-A1 code until G1.
+Rows marked **[A1]** were changed by Phase 7C A1 (PR #32, merged as `a945edd`); §10 lists what A1 changes and how it is
+tested.
 
 | Fact | Where |
 | --- | --- |
@@ -116,12 +117,12 @@ registered in that process at all.
 | --- | --- | --- | --- |
 | Least privilege | Good, per client. Granularity is the client, not the token. | Good, per token, if clients request the right scope. | Strongest: write tools do not exist in the process. |
 | Compatibility with Cominty Managed Agents | Nothing changes for the existing client. A restricted agent needs a **second** connection with its own client credentials, which is **not verified**. If Cominty used DCR instead, that agent falls under the default and gets no tools (fail closed). | Depends on Cominty requesting `cloudpilot:read`, which is **not verified**. If consent maps client to scope instead, B degenerates into A with more moving parts. | Needs a second remote MCP URL in Cominty, which is **not verified**. |
-| Existing client registrations | Unchanged. New: a second pre-registered client. `AuthConfig` holds exactly one on `main`, so this is a config-schema change (A1 adds `knowledge_clients`, programmatic only; loading one from configuration is A2). | The existing client's registered scope must include the new scope. Consent's "always insert `cloudpilot:tools`" must change, or every token stays write-capable. | Unchanged for the operational server. The new server gets a separate client and auth DB. |
+| Existing client registrations | Unchanged. New: a second pre-registered client. `AuthConfig` held exactly one before A1, so this is a config-schema change (A1 adds `knowledge_clients`, programmatic only; loading one from configuration is A2). | The existing client's registered scope must include the new scope. Consent's "always insert `cloudpilot:tools`" must change, or every token stays write-capable. | Unchanged for the operational server. The new server gets a separate client and auth DB. |
 | Token issuance and refresh | Unchanged. The allowlist is evaluated per request, so no token is reissued. Removing a client must also invalidate its live tokens (§5). | Existing tokens carry only `cloudpilot:tools`. Keeping `required_scopes=[cloudpilot:tools]` would 403 every new read-only token. Switching it to `[cloudpilot:read]` would 403 every existing token. So B forces `required_scopes=[]` or a common base scope, which removes the endpoint-level gate and empties PRM `scopes_supported` unless it is configured separately. Refresh cannot widen scope, so a client that later needs write must re-consent. How Cominty behaves on re-consent is **not verified**. | Independent tokens bound to a different audience. A knowledge token is useless on the operational server and vice versa. |
 | Authenticating a second Cominty client | Needs a second pre-registered confidential client, which means a config-schema change. Cominty's ability to hold a second connection with its own credentials is **not verified**. | Needs no second client if one client holds tokens of both strengths, but depends on Cominty requesting a specific scope, which is **not verified**. | A second client against a second resource URL. Cominty's support for a second URL is **not verified**. |
-| Revocation | Must reject tokens whose `client_id` is no longer configured. On `main`, `load_access_token` checks only hash, kind and expiry (A1 adds the configuration check, §10). Grants of a single client can be deleted in `mcp_auth.db` (owner action). | Revoking one scope means revoking the grant. A narrower token can only come from a refresh that requests less, or from re-consent. | Tokens are audience-bound. Stopping the second server revokes all of its access at once, with no effect on the operational server. |
+| Revocation | Must reject tokens whose `client_id` is no longer configured. Before A1, `load_access_token` checked only hash, kind and expiry (A1 adds the configuration check, §10). Grants of a single client can be deleted in `mcp_auth.db` (owner action). | Revoking one scope means revoking the grant. A narrower token can only come from a refresh that requests less, or from re-consent. | Tokens are audience-bound. Stopping the second server revokes all of its access at once, with no effect on the operational server. |
 | Audit isolation | Same `audit` table. `client=` (a digest in reviewer mode) separates the rows, and refusals get a new `forbidden_tool` reason. | Same table. A scope field would be needed to explain decisions. | Can use its own database, giving physical isolation, or the shared store with a distinct client id. |
-| `tools/list` enforcement | Override `list_tools`. It has no context argument and relies on the auth contextvar (untested on `main`; tested by A1 on PR #32, §10). | Same mechanism, filtered by scope. | Structural. |
+| `tools/list` enforcement | Override `list_tools`. It has no context argument and relies on the auth contextvar (untested before A1; tested by A1, §10). | Same mechanism, filtered by scope. | Structural. |
 | `tools/call` authorization | One check in `StrictMCPServer.call_tool` before dispatch. | Same check, by scope. | Structural; the existing `Unknown tool` refusal applies. |
 | Accidental write exposure | Possible through allowlist misconfiguration, a new tool added without classification, or a missing token treated as "all". Mitigated by default-deny and an every-tool-classified test. | Same risks, plus the consent-insertion bug class. | Lowest. The risk moves to "which process is exposed through the tunnel". |
 | Audit | `client=` already names the policy subject. Needs a new rejection reason (§5). | The caller suffix lacks scope, so a new allowlisted field is needed. | Rows need a server marker or a distinct client id. |
@@ -133,7 +134,7 @@ registered in that process at all.
 ## 5. Decision (accepted 2026-11-14 for the offline A1 policy; operational use pending G5)
 
 **Adopt A as the server-side enforcement model. Keep C as the escalation path for any party outside the owner's
-control. Defer B.** The owner accepted this as D2, with D2a and D2b (§9), for the offline policy implemented on PR #32.
+control. Defer B.** The owner accepted this as D2, with D2a and D2b (§9), for the offline policy implemented in PR #32.
 Configuring a knowledge client on the operational server, the consent-text change and every live step remain gated.
 
 Rationale:
@@ -152,7 +153,7 @@ own client credentials, which is not verified. Before any paid evaluation, an of
 the audit `client=`. If it cannot be confirmed, the fallback is C on a distinct host, or the earlier roadmap's option of
 accepting all tools with failure accounting.
 
-Non-negotiable properties of the implementation (implemented offline by A1 on PR #32, except consent identity, which is
+Non-negotiable properties of the implementation (implemented offline by A1, PR #32, except consent identity, which is
 A2 under G5; status per property in §10):
 - Enforcement happens in both `list_tools` and `call_tool`. The call check runs before dispatch and before any store
   write.
@@ -188,8 +189,8 @@ A2 under G5; status per property in §10):
 ## 7. Migration and rollback plan (for the later implementation PR)
 
 1. **Offline PR.** Add the allowlist, the checks and the tests. Configuration defaults to today's behaviour: one client,
-   all tools. CI must be green and the existing E2E unchanged. **Done offline as A1 on PR #32** (CI green at
-   `b1b6c9b`; not merged). `load_config` reads no knowledge client, so the default is unchanged.
+   all tools. CI must be green and the existing E2E unchanged. **Done offline as A1 in PR #32**, merged as
+   `a945edd`. `load_config` reads no knowledge client, so the default is unchanged.
 2. **G5 approval.** The owner adds the second client to `.env`. Under G1, restart the server and verify over loopback
    with the official MCP client:
    - client 1 lists 11 tools;
@@ -208,8 +209,8 @@ A2 under G5; status per property in §10):
 | --- | --- |
 | There is a single scope; consent always inserts it; the endpoint requires it; refresh cannot widen it | **Verified in source** (this repo and installed `mcp` 2.3.0) |
 | `get_access_token().client_id` is available inside `call_tool` | **Verified locally** (HTTP OAuth test asserts `client=<id>` in the audit) |
-| The same is available inside `list_tools` (auth contextvar, no context argument) | **Verified locally and in CI on PR #32** (not merged): filtered listings over 2025-06-18 sessions, 2026-07-28 single requests and the official MCP client on a loopback socket (§10) |
-| Option A works end to end, offline | **Implemented and tested offline on PR #32** (not merged; not run by the operational server; never used by Cominty) |
+| The same is available inside `list_tools` (auth contextvar, no context argument) | **Verified locally and in CI** (PR #32, merged as `a945edd`): filtered listings over 2025-06-18 sessions, 2026-07-28 single requests and the official MCP client on a loopback socket (§10) |
+| Option A works end to end, offline | **Implemented and tested offline; merged** (PR #32, `a945edd`; not run by the operational server; never used by Cominty) |
 | Options B and C | **Not implemented** |
 | Cominty with A1's filtered catalog, or with a second (knowledge) connection | **Not tested.** The operator catalog is unchanged by test, but no Cominty run has used an A1 server |
 | Cominty's requested scope, refresh, a second connection, per-tool UI toggles | **Not verified** |
@@ -223,7 +224,7 @@ any merged or open PR.
 | Step | Approval needed | Status (2026-11-14) | What it authorizes |
 | --- | --- | --- | --- |
 | Accept this ADR (option A) | Decision **D2**, plus **D2a**–**D2c** below | **D2, D2a, D2b accepted**; D2c open | The offline implementation. No live change, no OAuth configuration change. |
-| Merge the implementation PR | Normal owner review | PR #32 open, CI green, **not merged** | Code only; the configuration still defaults to one client with all tools |
+| Merge the implementation PR | Normal owner review | **Merged** 2026-11-14 (PR #32, `a945edd`) | Code only; the configuration still defaults to one client with all tools |
 | Add the second OAuth client to `.env` and change the consent text (A2) | **G5** | Not approved; A2 not started | A client or scope-related change in the live configuration |
 | Restart the operational MCP server on that commit | **G1**, again after the G5 change | Not approved | The live server serves the allowlist |
 | Expose the endpoint for the connection experiment | **G2** (bounded window) | Not approved | Tunnel or public reachability |
@@ -241,13 +242,14 @@ any merged or open PR.
 These decisions describe the offline policy. They do not authorize A2, an operational OAuth change, deployment, an MCP
 server restart or a paid Cominty evaluation.
 
-## 10. Implementation status: Phase 7C A1 on PR #32
+## 10. Implementation status: Phase 7C A1 (PR #32)
 
 Source: PR #32 (`integration/agent-security-citation-v1`, head `b1b6c9b8fd24aa6c58d12604811a6841215d7be7`), files
 `backend/app/tool_access.py`, `backend/app/mcp_server.py`, `backend/app/mcp_auth.py`, `backend/app/store.py`,
 `backend/tests/test_mcp_tool_authorization.py` (47 tests) and `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`. GitHub Actions
 passed on that head (runs 43581279930 and 43581281455); the backend suite is 2160 passed, 1 skipped on Python 3.12 and
-3.13. **Not merged into `main`; not running on the operational server; never exercised by Cominty.**
+3.13. **Merged into `main` as `a945edd` (2026-11-14), after re-verification on the merged head `494b53e`; not running on
+the operational server; never exercised by Cominty.**
 
 | §5 property | A1 on PR #32 | Test evidence (`test_mcp_tool_authorization.py`) |
 | --- | --- | --- |

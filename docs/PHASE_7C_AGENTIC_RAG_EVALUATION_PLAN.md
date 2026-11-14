@@ -2,9 +2,9 @@
 
 **Status:** plan only. Nothing here runs a model, spends credits, or touches the operational server. G1–G5 are
 unapproved.
-**Baseline:** `main` at `8380eef` (PR #30); reconciled 2026-11-14 with PR #32 (head `b1b6c9b`, open, CI green, not
-merged).
-- **Offline citation-reference checker (Phase 2.1):** implemented on PR #32 as `backend/app/citation_check.py`. It
+**Baseline:** `main` at `8380eef` (PR #30); reconciled 2026-11-14 with PR #32, since merged (PR #31 as `449eddc`, PR #32
+as `a945edd`).
+- **Offline citation-reference checker (Phase 2.1):** implemented (merged in PR #32) as `backend/app/citation_check.py`. It
   checks only that cited identifiers resolve against the runbook index.
 - **Citation ledger (Phase 2.2):** not implemented. The branch `claude/phase-7c-citation-ledger` was not found on
   `origin`, so nothing from it is assumed. Open decisions are in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`.
@@ -102,7 +102,7 @@ structured fields such as `conflicts_reported`. Asking a live agent to emit it i
 1. **Scoring-code fixtures.** Hand-written synthetic reports and audit sequences, labelled as fixtures, for every
    metric in §2, including adversarial ones (fabricated, foreign, edited, quarantined citations; write-tool attempts;
    injection-following). Acceptance: 100 % agreement with the fixture labels.
-   - **Done for identifier validation (PR #32, not merged):** `scripts/evaluate_citations.py`, 45/45 fixtures covering
+   - **Done for identifier validation (merged in PR #32):** `scripts/evaluate_citations.py`, 45/45 fixtures covering
      `unknown`, `inconsistent`, `malformed` (syntax and lookalike characters), `unverifiable` (source unavailable,
      source-set mismatch) and `valid` with the `superseded_document` note.
    - The `quarantined_document` note is covered by a unit test (`tests/test_citation_check.py`), not by the fixture

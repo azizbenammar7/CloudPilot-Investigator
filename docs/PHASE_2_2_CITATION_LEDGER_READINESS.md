@@ -3,8 +3,8 @@
 **Status:** planning only. Nothing here is implemented, and this document changes no code, schema, configuration or
 evidence. Decisions L1–L8 (§4) are open. G1–G5 are unapproved.
 **Date:** 2026-11-14.
-**Sources:** `main` at `8380eef`, and PR #32 (`integration/agent-security-citation-v1`, head `b1b6c9b`, open, CI green,
-not merged). PR #32 holds Phase 7C A1 tool authorization and the Phase 2.1 checker.
+**Sources:** `main` at `8380eef`, and PR #32 (`integration/agent-security-citation-v1`, head `b1b6c9b`), merged into
+`main` as `a945edd` on 2026-11-14. PR #32 holds Phase 7C A1 tool authorization and the Phase 2.1 checker.
 **Replaces:** references to `docs/PHASE_7C_CITATION_LEDGER.md` on branch `claude/phase-7c-citation-ledger`. That branch
 was not found on `origin` on 2026-11-12 or 2026-11-14, so nothing from it is assumed.
 
@@ -198,8 +198,8 @@ CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
 | L7 | Provenance status names | `retrieved_in_scope`, `retrieved_out_of_scope`, `not_retrieved`, `unverifiable` |
 | L8 | Module name for the provenance layer | Anything except `citation_check` |
 
-Also before implementation: merge PR #32 (Phase 2.1 and A1) so the ledger builds on the merged checker and on the A1
-client identity.
+Prerequisite met: PR #32 (Phase 2.1 and A1) is merged (`a945edd`), so the ledger builds on the merged checker and on
+the A1 client identity.
 
 ## 5. What Phase 2.2 will still not prove
 

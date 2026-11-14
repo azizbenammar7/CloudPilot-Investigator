@@ -1,7 +1,8 @@
 # Phase 7C A1: per-client MCP tool authorization
 
-**Status: implemented and tested offline, on loopback only.** This implements option A of ADR-7C-1 (open PR #31,
-issue #25) as approved by the owner for local work. Nothing here changes the operational MCP server, its `.env`, OAuth
+**Status: implemented and tested offline, on loopback only.** This implements option A of ADR-7C-1
+(`docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md`, merged in PR #31; owner decisions D2, D2a, D2b; issue #25) and is merged
+into `main` in PR #32 (`a945edd`). Merging is not deployment. Nothing here changes the operational MCP server, its `.env`, OAuth
 registrations, the consent page or the tunnel. The operational server does not run this code until an owner-approved
 restart (gate G1). No Cominty call was made.
 

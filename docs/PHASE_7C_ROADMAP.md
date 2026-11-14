@@ -2,8 +2,7 @@
 
 **Status:** plan only. Nothing in sections 3–5 is implemented by this document. **G1–G5 are unapproved.**
 **Baseline:** `main` at `64f582dc39298f721b5f883178e1408d8a7a774b` (PR #29 squash-merged on 2026-11-05); status rows updated for `8380eef` (PR #30).
-**Reconciled 2026-11-14** with PR #32 (`integration/agent-security-citation-v1`, head `b1b6c9b`, open, CI green, **not
-merged**): Phase 7C A1 tool authorization, Task 1.1 dashboard audit privacy, and the Phase 2.1 offline citation checker.
+**Reconciled 2026-11-14** with PR #32, since **merged** (PR #31 as `449eddc`, PR #32 as `a945edd`, 2026-11-14): Phase 7C A1 tool authorization, Task 1.1 dashboard audit privacy, and the Phase 2.1 offline citation checker.
 Owner decisions D2, D2a and D2b are recorded in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` §9.
 **Supersedes:** the design draft `docs/PHASE_7C_ROADMAP.md` at commit `1ae0cef` on `origin/claude/nifty-lamport-nympqh`
 (baseline `2ee50c8`, before #22/#23/#27). That draft was never merged; its design sections (agent instructions,
@@ -22,13 +21,13 @@ unless the owner decides otherwise.
 | Rejected arguments never echoed; refusals audited (#23) | Merged, #23 closed after verification | PR #28 (`87ed392`) |
 | Legacy tool arguments encoded in new audit rows, forward-only (#27) | Merged; #27 closed after verification on `main` | PR #29 (`64f582d`), post-merge CI run 41978415730 |
 | `category: "null"` no longer becomes an unfiltered search (#24) | Merged; #24 closed after verification on `main` | PR #30 (`8380eef`), post-merge CI run 41995789453 |
-| Offline citation-reference checker (Phase 2.1; the identifier half of item 2) | **Implemented, not merged**; locally verified and CI green. Checks only that citations in report text resolve against the runbook index. 45/45 synthetic labelled fixtures measure the checker, not agent grounding. | PR #32: `backend/app/citation_check.py`, `scripts/evaluate_citations.py`, `docs/PHASE_2_1_CITATION_VALIDATION.md` |
+| Offline citation-reference checker (Phase 2.1; the identifier half of item 2) | **Implemented** (merged in PR #32); locally verified and CI green. Checks only that citations in report text resolve against the runbook index. 45/45 synthetic labelled fixtures measure the checker, not agent grounding. | PR #32: `backend/app/citation_check.py`, `scripts/evaluate_citations.py`, `docs/PHASE_2_1_CITATION_VALIDATION.md` |
 | Citation ledger (item 1) and session/run citation provenance (rest of item 2) | **Not implemented.** Branch `claude/phase-7c-citation-ledger` and its `docs/PHASE_7C_CITATION_LEDGER.md` were **not found** on `origin` (checked 2026-11-12 and 2026-11-14); nothing from them is claimed. | open decisions: `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md` |
-| OAuth least privilege (#25) | ADR **accepted** for the offline policy (D2, D2a, D2b; 2026-11-14). Option A **implemented, not merged** as Phase 7C A1; locally verified and CI green. Not run by the operational server (G1). A knowledge client exists only programmatically; configuring one and the consent text are A2 (G5). | PR #32: `backend/app/tool_access.py`, `backend/tests/test_mcp_tool_authorization.py` (47 tests), `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`; ADR §10 |
+| OAuth least privilege (#25) | ADR **accepted** for the offline policy (D2, D2a, D2b; 2026-11-14). Option A **implemented** as Phase 7C A1 (merged in PR #32); locally verified and CI green. Not run by the operational server (G1). A knowledge client exists only programmatically; configuring one and the consent text are A2 (G5). | PR #32: `backend/app/tool_access.py`, `backend/tests/test_mcp_tool_authorization.py` (47 tests), `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`; ADR §10 |
 | PR #32 as a whole | Open draft; GitHub Actions green on `b1b6c9b` (runs 43581279930, 43581281455): Python tests, frontend build, browser tests, `pip-audit`, `npm audit`. Backend 2160 passed, 1 skipped on Python 3.12 and 3.13. | PR #32 |
 | Operational MCP server runs current `main` | **No** (G1). It predates #21/#22/#23/#27, so it serves neither `search_runbooks` nor the audit hardening. | read-only `ps` on 2026-11-05: `app.mcp_server` started 2026-10-28; the PRs merged 2026-11-04/05. No tunnel process was running. |
 | Operational audit DB holds pre-#27 raw-JSON `tool_call` rows | **Expected by construction** (rows written before #27, including the 2026-10-23 TEST-UI session). The DB was not opened for this plan. | not migrated (owner decision, item 10) |
-| `/api/dashboard` returns the last 50 audit rows, `detail` included, without a token outside reviewer mode | **Yes on `main` and on the running API** (source). It is loopback **by deployment** (uvicorn `--host 127.0.0.1`), not enforced in code. **Fixed by Task 1.1 on PR #32 (not merged):** without a token the feed is `store.public_audit_summary()`, only `{id, at, actor, action}`; full rows need the admin token via `/api/audit`. The running API keeps the old behaviour until the owner restarts it. | `main`: `api.py:102-104, 123`, `store.py:336-337`. PR #32: `api.py` `dashboard`, `complete_audit`; `store.public_audit_summary`; `tests/test_dashboard_audit_privacy.py` |
+| `/api/dashboard` returns the last 50 audit rows, `detail` included, without a token outside reviewer mode | **Yes on the running API** and on `main` before PR #32 (source). It is loopback **by deployment** (uvicorn `--host 127.0.0.1`), not enforced in code. **Fixed by Task 1.1 (merged in PR #32):** without a token the feed is `store.public_audit_summary()`, only `{id, at, actor, action}`; full rows need the admin token via `/api/audit`. The running API keeps the old behaviour until the owner restarts it. | `main`: `api.py:102-104, 123`, `store.py:336-337`. PR #32: `api.py` `dashboard`, `complete_audit`; `store.public_audit_summary`; `tests/test_dashboard_audit_privacy.py` |
 | `audit.run_id` / `audit.principal` exist | **Only in the reviewer / `empty`-scenario schema.** The base operational schema has no such columns. The association is a best-effort run window: any `tool_call` made while a run is `running` is attributed to it, whichever client made it. | `store.py:93-96, 123-138, 236-246` |
 | Cominty agent has called `search_runbooks` | **Not tested** | — |
 | Cominty refreshes the 1 h access token | **Not observed** | `docs/COMINTY_SETUP.md` |
@@ -50,7 +49,7 @@ tested**. Offline verification never stands in for Cominty verification.
 - A second Cominty MCP connection with its own OAuth client, and Cominty requesting, receiving or refreshing any new
   scope or permission set, are **unverified**.
 - The operational MCP server is **not** running the latest merged code (row above). Restarting it is gate G1.
-- PR #32 is not merged. Nothing in it (A1, Task 1.1, Phase 2.1) runs on the operational MCP server or API.
+- PR #32 is merged, but nothing in it (A1, Task 1.1, Phase 2.1) runs on the operational MCP server or API until G1.
 - Phase 2.1 validates citation **identifiers** only. Its fixture accuracy is a property of the checker on synthetic
   reports; it is not agent grounding accuracy, factual correctness or a hallucination rate.
 - No citation ledger and no agent-session citation provenance exist. A `valid` citation may have been copied from
@@ -60,15 +59,15 @@ tested**. Offline verification never stands in for Cominty verification.
 
 | Item | Depends on |
 | --- | --- |
-| (1) citation ledger (Phase 2.2) | #24 (PR #30) merged ✓; #27 merged ✓; PR #32 merged (Phase 2.1 checker, A1 client identity); owner decision D5 and decisions L1–L8 in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md` |
-| (2) citation verifier | identifier half: Phase 2.1 (PR #32, implemented, not merged); provenance half: (1) |
+| (1) citation ledger (Phase 2.2) | #24 (PR #30) merged ✓; #27 merged ✓; PR #32 merged ✓ (Phase 2.1 checker, A1 client identity); owner decision D5 and decisions L1–L8 in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md` |
+| (2) citation verifier | identifier half: Phase 2.1 (implemented, merged in PR #32); provenance half: (1) |
 | (3) sufficiency / abstention scoring | (2), (5) |
 | (4) tool-selection evaluation | (5), (6) |
 | (5) fresh synthetic fixtures | nothing (never the sealed holdout) |
 | (6) trace / audit correlation | (1) |
 | (7) cost bounds | owner decision D3 |
 | (8) independent offline evaluation | (1)–(7), (9) |
-| (9) preflight (OAuth, MCP, permissions) | #25 ADR decision (D2 accepted 2026-11-14), PR #32 merged, (7) |
+| (9) preflight (OAuth, MCP, permissions) | #25 ADR decision (D2 accepted 2026-11-14), PR #32 merged ✓, (7) |
 | (10) operational audit data | owner decision only |
 | Live evaluation | (8) green, then G1 → G5 (any #25 option; loopback verification) → re-G1 restart → G2 → G3 (connection experiment, no paid run) → G4 (paid, capped) |
 
@@ -81,7 +80,7 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 - **Status:** **not implemented** (Phase 2.2). The design document cited earlier is on a branch that does not exist;
   the open assumptions and the recommended design are in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`.
-- **Depends on:** #24 merged ✓ (so audit metadata is exact); PR #32 merged; owner decision D5 (the ledger stores
+- **Depends on:** #24 merged ✓ (so audit metadata is exact); PR #32 merged ✓; owner decision D5 (the ledger stores
   citation ids) and decisions L1–L8 of the readiness review.
 - **Tasks:** (sketch only)
   1. A ledger of citations per retrieval event, written in the **same transaction** as the `search_runbooks` audit row
@@ -105,7 +104,7 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 ### 2. Deterministic citation verification in final agent reports
 
 - **Status:** split in two.
-  - **Identifier validation: Phase 2.1, implemented, not merged (PR #32).**
+  - **Identifier validation: Phase 2.1, implemented (merged in PR #32).**
     - Interface: `citation_check.check_report(report, index, *, expected_fingerprint=None) -> CitationReport`.
     - It is stateless, takes no run id, never raises, and copies no report text into its results.
     - Statuses: `valid`, `malformed`, `unknown`, `inconsistent`, `unverifiable`, each with fixed reasons. A `valid`
@@ -203,7 +202,7 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 ### 9. Preflight checks for OAuth, MCP and permissions
 
-- **Depends on:** #25 ADR decision (D2 accepted 2026-11-14); PR #32 merged; 7.
+- **Depends on:** #25 ADR decision (D2 accepted 2026-11-14); PR #32 merged ✓; 7.
 - **Tasks:** extend `scripts/preflight.py` (no Cominty call, no secret output): served commit SHA vs expected; `.env`
   keys present (names only); OAuth config loads; DCR off; redirect and Host allowlists unchanged; `tools/list` count
   and names per configured client (with A1: operator 11, knowledge 8, any other client 0; via a local OAuth client
@@ -217,7 +216,7 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 - **Depends on:** owner decision only. **No migration or deletion is authorized.**
 - **Options for the owner:** (a) keep and restrict access (loopback only; `/api/dashboard` audit feed behind the admin
-  token outside reviewer mode; **the feed part is implemented, not merged, as Task 1.1 on PR #32** and takes effect
+  token outside reviewer mode; **the feed part is implemented as Task 1.1 (merged in PR #32)** and takes effect
   only when the API is restarted on it); (b) owner-approved reset of the live sandbox before any exposure; (c) a reviewed,
   dry-run-first redaction script for operational rows only (re-encode pre-#27 JSON with the #27 encoder, handle WAL and
   freed pages with `VACUUM`), never touching `docs/evidence` or demo sources. Also: decide keyed HMAC vs unkeyed
@@ -230,24 +229,23 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 1. G1 not approved: the operational server does not run current `main` (no #22/#23/#27 hardening live).
 2. Pre-#27 raw-JSON rows in the live audit table (owner decision, item 10). Their exposure via the unauthenticated
-   `/api/dashboard` feed (loopback today) is fixed by Task 1.1 on PR #32, which is not merged and not running; the rows
+   `/api/dashboard` feed (loopback today) is fixed by Task 1.1 (merged in PR #32), which is not running until G1; the rows
    themselves stay in the database.
 3. Unkeyed `h:` handle vs HMAC vs drop — owner decision (#27 residual).
 4. ~~#24~~ resolved by PR #30 (`8380eef`).
-5. #25: on `main` and on the operational server, any token can still call write-capable tools (approval still
-   enforced). A1 on PR #32 adds per-client least privilege offline. It needs the merge, a G1 restart and, for a knowledge
+5. #25: on the operational server, any token can still call write-capable tools (approval still enforced). A1
+   (merged in PR #32) adds per-client least privilege. It needs a G1 restart and, for a knowledge
    client, A2 under G5.
 6. Token refresh by Cominty never observed; a mid-window refresh failure is a stop condition.
 7. ~~Stale tool counts and status~~ in `docs/COMINTY_SETUP.md` and `CLAUDE.md`: corrected on PR #32 (`e6cea8d`, and
-   `b1b6c9b` for the test count). They now say 11 tools and 2160 passed, 1 skipped. They stay stale on `main` until
-   PR #32 merges.
+   `b1b6c9b` for the test count). They now say 11 tools and 2160 passed, 1 skipped. Merged in PR #32.
 8. No citation ledger and no session or run citation provenance (Phase 2.2, item 1).
 
 ## 5. Exact next milestone toward a real Cominty agent evaluation
 
 **Milestone 7C-1 "offline-ready":**
 - #24 merged ✓.
-- PR #32 merged: A1, Task 1.1 and Phase 2.1.
+- PR #32 merged ✓: A1, Task 1.1 and Phase 2.1.
 - Citation ledger (1) and provenance-aware verification (2) merged with fixtures.
 - Fresh fixtures (5) hash-locked.
 - Preflight (9) extended.
