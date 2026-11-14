@@ -471,12 +471,16 @@ def test_no_route_or_mcp_tool_serves_the_ledger():
     assert len(names) == 11 and not [name for name in names if re.search(r"ledger|provenance|citation", name)]
 
 
-def test_milestone_one_has_no_application_ledger_writer():
-    """R11: schema, migration and reset first; only store.reset_sandbox may touch ledger rows, and only to delete."""
+def test_only_the_store_writes_the_ledger_and_never_rewrites_it():
+    """Store is the only writer (milestone 2 adds the INSERTs in store.record_runbook_search). Ledger rows are never
+    updated or replaced, the tables are never dropped or altered, and no other module names them."""
     app_dir = Path(store.__file__).parent
     for source in app_dir.rglob("*.py"):
         text = source.read_text(encoding="utf-8")
-        assert not re.search(r"(INSERT|UPDATE|REPLACE)\s+(OR\s+\w+\s+)?(INTO\s+)?runbook_retriev", text, re.I), source
+        assert not re.search(r"(UPDATE|REPLACE)\s+(OR\s+\w+\s+)?(INTO\s+)?runbook_retriev", text, re.I), source
+        assert not re.search(r"INSERT\s+OR\s+\w+\s+INTO\s+runbook_retriev", text, re.I), source
         assert not re.search(r"(DROP|ALTER)\s+TABLE\s+(IF\s+EXISTS\s+)?runbook_retriev", text, re.I), source
         if source.name != "store.py":
             assert "runbook_retriev" not in text, source
+    store_text = (app_dir / "store.py").read_text(encoding="utf-8")
+    assert len(re.findall(r"INSERT\s+INTO\s+runbook_retriev", store_text, re.I)) == 2  # retrieval + citation rows
