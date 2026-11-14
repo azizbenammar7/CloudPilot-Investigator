@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
 | L3 | Extend `record_runbook_search` or add a sibling store function | One store function and one transaction; either name |
 | L4 | `session_ref`: 8-character prefix or digest of the full id | Digest of the full id (§3.3) |
 | L5 | Retention beyond `reset_sandbox` | None separate; same lifetime as the audit |
-| L6 | Creating the tables in the operational database at the next G1 restart | Allowed, reported by preflight and named in the G1 request |
+| L6 | Creating the tables in the operational database at the next G1 restart | **Superseded:** not allowed implicitly. `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md` makes the ledger opt-in (L9), and enabling it operationally is a separate approval (M1) |
 | L7 | Provenance status names | `retrieved_in_scope`, `retrieved_out_of_scope`, `not_retrieved`, `unverifiable` |
 | L8 | Module name for the provenance layer | Anything except `citation_check` |
 
