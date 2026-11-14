@@ -1,6 +1,7 @@
 # CloudPilot AI — project guide for Claude
 
-Cominty AI Engineer Internship challenge. **Deadline: 2026-11-07.** Agent-native incident recovery:
+Cominty AI Engineer Internship challenge (deadline 2026-11-07; the owner reports submission on 2026-10-28; submitted
+evidence and the public demo stay frozen). Agent-native incident recovery:
 investigate → diagnose → human approval → remediation → verification, with all agent reasoning done by a
 **Cominty Managed Agent** calling our MCP tools against a simulated checkout service.
 
@@ -11,7 +12,7 @@ frontend/ React 19 + Vite + TS (single App.tsx)  ──/api proxy──▶  back
                                                                     │  ├─ store.py  SQLite sandbox + audit + agent_runs
                                                                     │  └─ cominty-sdk 1.1.0 ──▶ Cominty API (ds.cominty.com)
                                                                     │                              │ agent calls MCP tools
-backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mcp ◀── HTTPS tunnel ──┘ (Cominty side NOT yet verified)
+backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mcp ◀── HTTPS tunnel ──┘ (live runs 2026-10-23/25/28)
                             ├─ mcp_auth.py  OAuth 2.1 AS+RS (PKCE, admin-token consent, mcp_auth.db)
                             └─ same store.py / same SQLite file
 ```
@@ -21,6 +22,9 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 - Actors: `system`, `mcp-agent` (anything arriving through the MCP server), `human-reviewer` (approval route),
   `local-test` (`/api/test/proposal`), `backend` (agent-run bookkeeping). Never label non-agent writes as agent writes.
 - `decide_proposal` (approve/reject) must **never** be exposed as an MCP tool. `tests/test_mcp.py` enforces this.
+- Every MCP tool must be classified `read` or `write` in `app/tool_access.py`; `build_server` refuses an unclassified
+  tool. The served server filters tools per OAuth client (operator: all; knowledge: read; anyone else: none).
+  `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`.
 - `api.py` persists each Cominty run to `agent_runs` (thread id, trace, status). Continuations are only allowed
   for thread ids in that table. One agent run at a time (`_agent_lock`) to protect credits.
 
@@ -30,8 +34,8 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 42 tests
-.venv/bin/uvicorn app.api:app --reload --port 8000 --env-file ../.env
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2160 passed, 1 skipped (7C A1 + Phase 2.1)
+.venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
 # frontend
@@ -39,7 +43,14 @@ cd frontend
 npm install
 npx tsc -b            # typecheck
 npm run build         # tsc + vite build
-npm run dev           # :5173, proxies /api to :8000
+npm test              # vitest unit tests
+npm run dev           # 127.0.0.1:5173, proxies /api to :8000
+
+# offline evaluations (repo root; no Cominty calls). CI also requires the checked-in reports to stay byte-identical.
+backend/.venv/bin/python scripts/evaluate_safety.py --minimum-pass-rate 100   # 26/26
+backend/.venv/bin/python scripts/evaluate_agent.py --output-dir <tmp>         # 13/13 deterministic fixtures
+backend/.venv/bin/python scripts/evaluate_rag.py --check --output-dir <tmp>   # retrieval benchmark gate
+backend/.venv/bin/python scripts/evaluate_citations.py                       # 45/45 citation fixtures; writes only with --output
 ```
 
 ## Rules
@@ -63,26 +74,38 @@ npm run dev           # :5173, proxies /api to :8000
 - `CLOUDPILOT_MCP_OAUTH_CLIENT_SECRET` and `mcp_auth.db` are secrets too. Only token hashes are stored; never log tokens.
 - Cominty errors are surfaced as exception class names only; never echo provider bodies.
 
-## Current status (2026-10-23)
+## Current status (2026-11-12, `main` at `8380eef`)
 
-Verified locally: backend 42/42 tests; frontend typecheck + production build; dev-only test control absent from
-the prod bundle; MCP server over streamable HTTP lists 8 tools and audits each call; concurrent rollback executes
-exactly once (race reproduced without the lock, fixed with it). MCP OAuth: a live uvicorn server was driven by the
-official MCP Python OAuth client (401 discovery → PRM → AS metadata → PKCE → consent → token → tools), using both
-client-auth methods; a wrong admin token was refused.
+Verified locally on 8380eef (2026-11-12): backend 2018 passed / 1 skipped; safety 26/26; Agent Lab 13/13; RAG
+`--check` green; checked-in reports unchanged. `mcp_server.TOOLS` registers **11 tools**: the 4 incident readers,
+`get_rollback_proposals`, `propose_rollback`, `execute_approved_rollback`, `verify_service_health`,
+`assess_remediation`, `record_no_action` (Phase 5A) and `search_runbooks` (Phase 7B, read-only BM25 runbook search).
 
-Account owner confirmed: the "CloudPilot Investigator" agent exists, and Cominty accepts a custom remote MCP URL with
-automatic auth detection plus optional OAuth client credentials.
+Externally verified with real Cominty runs (sanitized evidence in `docs/evidence/`, never rewrite it):
+- 2026-10-23 TEST UI: OAuth discovery/consent/token and the 4 read tools through the tunnel.
+- 2026-10-25 INC-1042: `chat.start` → proposal → one human approval → same-thread `chat.send` → one simulated rollback
+  → health check (`docs/LIVE_EXECUTION.md`). The agent's original chronology errors are preserved, not corrected.
+- 2026-10-28 INC-2043: `assess_remediation` → `insufficient_evidence`, `record_no_action`; no proposal.
 
-First live Cominty test (TEST UI, 2026-10-23 16:35 UTC): the agent called the 4 read tools through the tunnel with the
-Cominty OAuth client (edge IP 15.236.199.198); its report matched the tool output; no remediation. Seed data now uses one
-timeline anchored to seed time (logs.at, incidents.detected_at; older rows keep NULL) with retry/backoff evidence for the
-4800 ms p95, and rollback restores `store.BASELINE`. `tool_call` audit rows end with `client= session= rpc=`. Pre-demo
-check: `backend/.venv/bin/python scripts/preflight.py` (no Cominty calls). Runbook: docs/DEMO_PLAN.md.
+Not verified / blocked on the owner (gates G1–G5 in `docs/PHASE_7C_ROADMAP.md`, open PR #31; none approved):
+1. The operational MCP server was started 2026-10-28 and predates PRs #21/#26/#28/#29/#30: it does not serve
+   `search_runbooks` or the audit hardening. Restarting it is G1.
+2. No Cominty agent has called `search_runbooks`. Any "RAG-powered agent" claim needs G1→G3 and a capped G4 run.
+3. Least privilege (#25): ADR option A is implemented locally as Phase 7C A1 (`app/tool_access.py`,
+   `tests/test_mcp_tool_authorization.py`): per-client tool lists on tools/list, tools/call and schema lookup, default
+   deny, revocation by configuration. Offline only: the operational server does not run it (G1), and a knowledge client
+   exists only programmatically; configuring one and the consent text are A2 (G5).
+4. Task 1.1 (local, not deployed): `/api/dashboard` without a token returns only `store.public_audit_summary()`
+   ({id, at, actor, action}, allowlisted); details need the admin token via `/api/audit`
+   (`tests/test_dashboard_audit_privacy.py`). The running API is unchanged until the owner restarts it. The live audit DB
+   still holds pre-#27 raw-argument rows; they are no longer served without a token and are not rewritten (roadmap item 10).
+5. Cominty refreshing its 1 h MCP access token has never been observed.
+6. Agent-run ↔ MCP-call correlation is a best-effort time window; SDK `ToolCall` events are hints, not proof.
+7. Branch `claude/phase-7c-citation-ledger`, cited by PR #31 as holding the ledger/checker, does **not** exist on
+   `origin` (checked 2026-11-12). Treat that work as unavailable until the owner locates it.
+8. Phase 2.1 (local): `app/citation_check.py` checks only that runbook citations in report text resolve against the
+   index; `scripts/evaluate_citations.py` scores it on synthetic fixtures. Offline library only: not an MCP tool, not an
+   API route, no provenance (that is the Phase 2.2 ledger, not started). `docs/PHASE_2_1_CITATION_VALIDATION.md`.
 
-Not verified / blocked on the account owner:
-1. `COMINTY_API_KEY`, `COMINTY_USER_ID`, `COMINTY_AGENT_ID` are empty in `.env`; API server must restart after they are set.
-2. Live sandbox still holds the pre-fix seed (reset needs owner approval); the running MCP server predates the audit and
-   seed changes (restart needs owner approval: it briefly drops the public endpoint).
-3. Cominty refreshing its MCP access token (1 h TTL) has not been observed yet.
-4. First API-driven live run (2 paid runs, `max_steps=8`; needs explicit approval).
+Retrieval limits: BM25 with gate 0.35; held-out paraphrase R@5 is 0.1 (`docs/RAG_EVALUATION_RESULTS.md`). BGE and
+synonym results in `docs/PHASE_7A2_DEVELOPMENT_RESULTS.md` are development-only, not a held-out claim.

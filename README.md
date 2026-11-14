@@ -37,7 +37,7 @@ The [supervised reviewer mode](docs/SUPERVISED_REVIEWER_MODE.md) is a separate, 
 | Layer | Implementation |
 | --- | --- |
 | Agent orchestration | Cominty Managed Agent via `cominty-sdk==1.1.0` |
-| Agent tools | Python MCP server, ten tools, OAuth 2.1 authorization code with PKCE |
+| Agent tools | Python MCP server, eleven tools, OAuth 2.1 authorization code with PKCE |
 | Application API | FastAPI, agent run persistence, approval endpoint |
 | Reviewer UI | React, TypeScript, Vite |
 | Sandbox | SQLite incident, service, deployment, proposal, run, and audit records |
@@ -54,8 +54,9 @@ The [supervised reviewer mode](docs/SUPERVISED_REVIEWER_MODE.md) is a separate, 
 | `verify_service_health` | Read the post-action service state |
 | `assess_remediation` | Read the deterministic rollback suitability assessment and missing evidence |
 | `record_no_action` | Persist a diagnostic or abstention decision without changing service state |
+| `search_runbooks` | Read-only search of synthetic runbooks; returns a citation-bearing grounding packet or a refusal (Phase 7B; no Cominty agent has called it yet) |
 
-MCP uses protected-resource discovery, OAuth authorization code and PKCE, registered redirect validation, scoped access, hashed tokens, and Host/Origin checks. Unauthorized `/mcp` requests return HTTP 401. The dashboard uses a separate admin token for the reviewer action. The token is entered locally in a masked field and is not part of the agent's tool list. The store enforces the approval gate and records proposal, execution, and MCP audit events. See [setup](docs/COMINTY_SETUP.md) for configuration and [final review](docs/FINAL_REVIEW.md) for security scope and limitations.
+MCP uses protected-resource discovery, OAuth authorization code and PKCE, registered redirect validation, scoped access, hashed tokens, and Host/Origin checks. Tools are also authorized per OAuth client on the server: the configured Cominty client keeps all eleven, a read-only knowledge profile gets the eight read tools, and any other client gets none ([Phase 7C A1](docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md), implemented and tested locally, not yet running on the operational server). Unauthorized `/mcp` requests return HTTP 401. The dashboard uses a separate admin token for the reviewer action. Without that token, `GET /api/dashboard` returns only an allowlisted audit summary (event id, time, actor role and action); audit details, which can name the OAuth client and, in rows written before issue #27, raw tool arguments, require the token through `GET /api/audit`. The token is entered locally in a masked field and is not part of the agent's tool list. The store enforces the approval gate and records proposal, execution, and MCP audit events. See [setup](docs/COMINTY_SETUP.md) for configuration and [final review](docs/FINAL_REVIEW.md) for security scope and limitations.
 
 ## Verified live execution
 
@@ -97,7 +98,9 @@ The command writes `report.json` and `report.md`. Local duration is measured; bi
 
 ## RAG Incident Knowledge Engine (Phase 7A)
 
-The [offline knowledge engine](docs/PHASE_7A_RAG_KNOWLEDGE_ENGINE.md) retrieves 20 clearly synthetic runbooks with versioned citations, and refuses to answer when nothing relevant is found. Retrieved text is untrusted data with no code path to approvals, policy, OAuth or MCP tools. **It is not connected to any agent**, adds no MCP tool, and generates no answers.
+The [offline knowledge engine](docs/PHASE_7A_RAG_KNOWLEDGE_ENGINE.md) retrieves 20 clearly synthetic runbooks with versioned citations, and refuses to answer when nothing relevant is found. Retrieved text is untrusted data with no code path to approvals, policy or OAuth, and the engine generates no answers.
+
+Phase 7B exposes it as the read-only `search_runbooks` MCP tool ([design and tests](docs/PHASE_7B_RUNBOOK_SEARCH.md)). The tool is merged and tested offline over loopback OAuth only. The operational MCP server was started before it was merged and does not serve it, and **no Cominty agent has called it**. Runbook text is guidance, never incident evidence or approval.
 
 ```bash
 python scripts/knowledge.py search "TLS certificate expiration" --k 3
@@ -121,8 +124,10 @@ In separate terminals from the repository root:
 ```bash
 cd backend && .venv/bin/uvicorn app.api:app --host 127.0.0.1 --port 8000 --env-file ../.env
 cd backend && .venv/bin/python -m app.mcp_server
-cd frontend && npm run dev -- --host 127.0.0.1
+cd frontend && npm run dev
 ```
+
+Every local service binds loopback by default: the API (uvicorn's default, given explicitly above), the MCP server (enforced in code), the Vite dev and preview servers (`127.0.0.1` in `frontend/package.json`; both proxy `/api` to the API), and the trace explorer. Passing `--host 0.0.0.0` to any of them makes it, and through the Vite proxy the API, reachable from the local network. The HTTPS tunnel is the only intended public path, and it forwards to MCP only.
 
 Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's masked reviewer field. Cominty's hosted agent also requires a reachable authenticated HTTPS MCP endpoint; follow [the tunnel and OAuth setup guide](docs/COMINTY_SETUP.md) only in a sandbox you intend to expose. `scripts/preflight.py` checks a fresh investigation setup and expects an open incident; it is not a pass/fail test for this intentionally completed sandbox.
 

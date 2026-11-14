@@ -21,7 +21,7 @@ const dashboard = (latest:unknown = null, proposals:ReturnType<typeof proposal>[
   metrics:{error_rate_pct:38,p95_latency_ms:4800,baseline_error_rate_pct:0.3,baseline_p95_latency_ms:720},
   proposals,logs:[{at:'2026-10-23T09:06:00Z',severity:'error',message:'Gateway timeout'}],
   deployments:[{version:'v2.4.1',deployed_at:'2026-10-23T09:00:00Z',change_description:'Reduced gateway timeout',is_stable:0}],
-  audit:[{id:1,at:'2026-10-23T09:05:00Z',actor:'system',action:'incident_seeded',detail:'Incident opened'}],latest_run:latest,
+  audit:[{id:1,at:'2026-10-23T09:05:00Z',actor:'system',action:'incident_seeded'}],audit_scope:'public_summary',latest_run:latest,
 });
 
 describe('incident command', () => {
@@ -173,6 +173,53 @@ describe('incident command', () => {
     expect(screen.getAllByText('Investigation incomplete').length).toBeGreaterThan(0);
     expect(screen.getByText('approval required')).toBeTruthy();
     expect(screen.queryByText('Run completed')).toBeNull();
+  });
+
+  it('shows only the public audit summary without a token, even if a response carries details', async () => {
+    const leaky = {...dashboard(),audit:[{id:2,at:'2026-10-23T09:06:00Z',actor:'mcp-agent',action:'tool_call',detail:'SENTINEL-raw-arguments client=oauth-client'}]};
+    const fetchMock = vi.fn(async (path:string) => path === '/api/dashboard' ? reply(leaky) : reply({agent_configured:false}));
+    vi.stubGlobal('fetch',fetchMock);
+    render(<App/>);
+    await screen.findByText('Public audit summary · event details require reviewer access.');
+    expect(screen.getByText('tool call')).toBeTruthy();
+    expect(screen.getByText('mcp-agent')).toBeTruthy();
+    expect(screen.queryByText(/SENTINEL/)).toBeNull();
+    expect(fetchMock.mock.calls.some(([path]) => path === '/api/audit')).toBe(false);
+  });
+
+  it('loads protected audit details only with the reviewer token and drops them when the token changes', async () => {
+    const detail = 'get_incident incident_id=INC-1042 client=oauth-client session=ab12cd34 rpc=7';
+    const fetchMock = vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard()) :
+      path === '/api/agent-runs' ? reply({runs:[]}) :
+      path === '/api/audit' ? reply({events:[{id:2,at:'2026-10-23T09:06:00Z',actor:'mcp-agent',action:'tool_call',detail}],next_before_id:null}) :
+      reply({agent_configured:false}));
+    vi.stubGlobal('fetch',fetchMock);
+    render(<App/>);
+    await screen.findByText('Public audit summary · event details require reviewer access.');
+    expect(screen.queryByText(new RegExp(detail))).toBeNull();
+    fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
+    fireEvent.click(screen.getByRole('button',{name:'Unlock history'}));
+    await screen.findByText('Protected audit details · loaded with your reviewer token.');
+    expect(screen.getByText(`${detail} · mcp-agent`)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith('/api/audit',expect.objectContaining({headers:{'X-Demo-Token':'reviewer-token'}}));
+    fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'other-token'}});
+    await screen.findByText('Public audit summary · event details require reviewer access.');
+    expect(screen.queryByText(new RegExp(detail))).toBeNull();
+  });
+
+  it('keeps the public summary and run history when audit details are unavailable', async () => {
+    const latest = run(1,'success','incomplete');
+    vi.stubGlobal('fetch',vi.fn(async (path:string) => path === '/api/dashboard' ? reply(dashboard(publicRun(latest))) :
+      path === '/api/agent-runs' ? reply({runs:[latest]}) : path === '/api/audit' ? reply({detail:'Administrator token required'},403) :
+      reply({agent_configured:true})));
+    render(<App/>);
+    await screen.findByText('Public audit summary · event details require reviewer access.');
+    fireEvent.change(screen.getByLabelText('Demo access token'),{target:{value:'reviewer-token'}});
+    fireEvent.click(screen.getByRole('button',{name:'Unlock history'}));
+    await screen.findByText('Agent report requires evidence review.');
+    expect(screen.getByText('Public audit summary · event details require reviewer access.')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('incident seeded')).toBeTruthy();
   });
 
   it('offers a retry when incident evidence initially fails to load', async () => {

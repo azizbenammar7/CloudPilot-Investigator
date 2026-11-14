@@ -38,6 +38,7 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from . import reviewer_session
+from .tool_access import KNOWLEDGE, OPERATOR
 
 log = logging.getLogger("cloudpilot.mcp_auth")
 
@@ -62,6 +63,16 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class KnowledgeClient:
+    """A pre-registered confidential client limited to the read-only knowledge profile (tool_access.KNOWLEDGE).
+    Phase 7C A1 builds these only programmatically (tests); load_config never reads one from the environment, so the
+    operational server has none until an owner-approved configuration change (A2, gate G5)."""
+    client_id: str
+    client_secret: str
+    name: str
+
+
+@dataclass(frozen=True)
 class AuthConfig:
     public_url: str          # e.g. https://mcp.example.com — what Cominty connects to, without /mcp
     client_id: str
@@ -71,6 +82,17 @@ class AuthConfig:
     allow_dcr: bool
     db_path: Path
     port: int
+    knowledge_clients: tuple[KnowledgeClient, ...] = ()
+
+    def __post_init__(self):
+        ids = [self.client_id] + [k.client_id for k in self.knowledge_clients]
+        if (len(set(ids)) != len(ids) or not all(type(k) is KnowledgeClient and k.client_id and k.name and
+                                                  len(k.client_secret) >= 32 for k in self.knowledge_clients)):
+            raise ConfigError("Knowledge clients need distinct ids, a name and a secret of at least 32 characters")
+
+    def client_profiles(self) -> dict[str, str]:
+        """Configured client id -> tool profile. Any other client (DCR included) gets no tools."""
+        return {self.client_id: OPERATOR, **{k.client_id: KNOWLEDGE for k in self.knowledge_clients}}
 
     @property
     def resource_url(self) -> str:
@@ -182,13 +204,19 @@ class CloudPilotOAuthProvider:
             db.close()
 
     # --- clients ---------------------------------------------------------------------------------
+    def _preregistered(self, client_id: str, client_secret: str, name: str) -> OAuthClientInformationFull:
+        return OAuthClientInformationFull(
+            client_id=client_id, client_secret=client_secret, client_name=name,
+            redirect_uris=list(self.config.redirect_uris), grant_types=["authorization_code", "refresh_token"],
+            response_types=["code"], scope=" ".join(ALLOWED_SCOPES),
+            token_endpoint_auth_method="client_secret_basic" if _basic_auth.get() else "client_secret_post")
+
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if hmac.compare_digest(client_id.encode(), self.config.client_id.encode()):
-            return OAuthClientInformationFull(
-                client_id=self.config.client_id, client_secret=self.config.client_secret, client_name="Cominty",
-                redirect_uris=list(self.config.redirect_uris), grant_types=["authorization_code", "refresh_token"],
-                response_types=["code"], scope=" ".join(ALLOWED_SCOPES),
-                token_endpoint_auth_method="client_secret_basic" if _basic_auth.get() else "client_secret_post")
+            return self._preregistered(self.config.client_id, self.config.client_secret, "Cominty")
+        for known in self.config.knowledge_clients:
+            if hmac.compare_digest(client_id.encode(), known.client_id.encode()):
+                return self._preregistered(known.client_id, known.client_secret, known.name)
         if not self.config.allow_dcr:
             return None
         with self._db() as db:
@@ -322,9 +350,19 @@ tools (scope <code>{e(SCOPE)}</code>). Tokens will be sent to <code>{e(urlsplit(
             return db.execute("SELECT * FROM oauth_tokens WHERE token_hash=? AND kind=? AND expires_at>=?",
                               (_hash(token), kind, int(time.time()))).fetchone()
 
+    def _configured(self, client_id: str) -> bool:
+        """Revocation by configuration: a token is honoured only while its client is still configured (or, with DCR on,
+        still registered). Removing a client from the configuration ends its access at once, not when tokens expire."""
+        if client_id in self.config.client_profiles():
+            return True
+        if not self.config.allow_dcr:
+            return False
+        with self._db() as db:
+            return db.execute("SELECT 1 FROM oauth_clients WHERE client_id=?", (client_id,)).fetchone() is not None
+
     async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> RefreshToken | None:
         row = self._load(refresh_token, "refresh")
-        if not row or row["client_id"] != client.client_id:
+        if not row or row["client_id"] != client.client_id or not self._configured(row["client_id"]):
             return None
         return RefreshToken(token=refresh_token, client_id=row["client_id"], scopes=row["scopes"].split(),
                             expires_at=row["expires_at"], resource=row["resource"])
@@ -343,7 +381,7 @@ tools (scope <code>{e(SCOPE)}</code>). Tokens will be sent to <code>{e(urlsplit(
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         row = self._load(token, "access")
-        if not row:
+        if not row or not self._configured(row["client_id"]):
             return None
         return AccessToken(token=token, client_id=row["client_id"], scopes=row["scopes"].split(),
                            expires_at=row["expires_at"], resource=row["resource"])
