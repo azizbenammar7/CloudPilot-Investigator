@@ -1,56 +1,96 @@
 # Phase 2.2 offline implementation contract: transactional citation ledger
 
-**Status:** proposed. **Not implemented.** This contract turns `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md` into a
-build specification. Work starts only after the owner accepts D5 and L1–L9 below.
+**Status:** the offline design is **accepted** (owner decisions D5 and L1–L9, 2026-11-14) for planning and isolated
+offline development only. **Not implemented.**
 **Baseline:** `main` at `a945edd`: Phase 7C A1 tool authorization and the Phase 2.1 citation checker are merged.
-**Approval boundary:** accepting this contract and merging its code are source-code approvals only. They do **not**
-approve:
-- an operational schema migration, which is a separate owner approval, **M1** below;
-- G1–G5, a server restart, deployment, any OAuth or tunnel change, or a Cominty call.
+**Not approved:**
+- **M1:** enabling the ledger against the operational database;
+- G1–G5, any server restart, deployment, OAuth or tunnel change, or Cominty call.
+
+Accepting this design and merging its code are source-code approvals only.
+**Source:** `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`. Where the two differ, this contract wins.
 
 ## 1. Goal and non-goals
 
-**Goal:** for every `search_runbooks` call, record which citations were returned, under which index fingerprint, to
-which OAuth client and MCP session. Do it atomically with the existing audit row. Then decide, for each Phase 2.1
-`valid` citation in a report, whether it was retrieved in an operator-selected scope.
+**Goal:**
+1. For every executed `search_runbooks` call, record which citations were returned, under which index fingerprint, to
+   which OAuth client and MCP session, in the same transaction as the existing audit row.
+2. Then decide, for each Phase 2.1 `valid` citation in a report, whether it was retrieved in an operator-selected scope.
 
 **Non-goals:**
 - semantic support, relevance or entailment;
-- run attribution: `run_link` is always `unlinked`;
+- run attribution. An MCP session is **never** treated as a verified Cominty run, and `run_link` is always `unlinked`;
 - any API route, UI or MCP tool for the ledger;
 - backfill of old audit rows;
-- changing the `search_runbooks` packet, description, input schema or annotations. The MCP catalog tests must stay
-  green unchanged;
+- changing the `search_runbooks` packet, description, input schema or annotations;
 - returning a retrieval id to the agent;
 - any Cominty run.
 
-## 2. Decisions (proposed values; owner acceptance required)
+## 2. Accepted decisions (owner, 2026-11-14)
 
-| Id | Decision | Contract value |
+| Id | Decision | Contract consequence |
 | --- | --- | --- |
-| D5 | Store citation ids | Yes: canonical index citation strings only. No query text, document text, packets, tokens or raw session ids. |
-| L1 | Retrieval key | The `search_runbooks` audit row id (`audit.id`). No new identifier. |
-| L2 | Rows per search | One `runbook_retrievals` row per search, refusals included. One `runbook_retrieval_citations` row per returned citation. |
-| L3 | Write path | `store.record_runbook_search` gains keyword-only ledger arguments and writes the audit row and ledger rows in its single `conn(write=True)` transaction. |
-| L4 | `session_ref` | `h:` plus `store.caller_digest(full mcp-session-id)` (16 hex). `-` when there is no session, e.g. the 2026-07-28 single-request protocol. The audit suffix keeps its 8-character prefix. |
-| L5 | Retention | Same lifetime as `audit`. No separate retention, no backfill. |
-| L6 | Reset | `reset_sandbox` deletes `runbook_retrieval_citations`, then `runbook_retrievals`, then `audit`. Foreign keys are on (`store.conn`), so the order is required. |
-| L7 | Provenance statuses | `retrieved_in_scope`, `retrieved_out_of_scope`, `not_retrieved`, `unverifiable` |
-| L8 | Provenance module | `backend/app/citation_provenance.py`. `citation_check.py` is not modified. |
-| **L9** | **Activation** | **Opt-in.** The ledger is active only when `CLOUDPILOT_CITATION_LEDGER=1`. Unset, nothing changes, including `initialize()`. Tests and offline evaluation set it explicitly. |
+| D5 | Introduce a transactional citation ledger. | Stores canonical index citation strings only. No query text, document text, packets, OAuth tokens or raw session ids. |
+| L1 | The retrieval identifier is the existing `search_runbooks` audit id. | `runbook_retrievals.audit_id` is a primary key that references `audit(id)`. No new identifier. |
+| L2 | One retrieval row for each executed search, including empty-result and search-error outcomes where an audit is recorded. Authorization refusals before search execution create none. | A retrieval row exists **if and only if** the tool body wrote a `search_runbooks` `tool_call` audit row (statuses `reference_found`, `conflicting_guidance`, `no_relevant_document`, `invalid_request`, `retrieval_failed`). **Never** for `tool_call_rejected` (A1 `forbidden_tool`, unknown tool, wire-argument rejection) or for the inactive-reviewer-session refusal, which writes no audit row. |
+| L3 | The audit event and citations are recorded atomically in one SQLite transaction. | One `conn(write=True)` (`BEGIN IMMEDIATE`) in `store.record_runbook_search`. |
+| L4 | Use a digest of the complete MCP session id, never the short prefix. Never persist raw OAuth access tokens or raw session ids. | `session_ref` is `h:` plus `store.caller_digest(full mcp-session-id)`, or `-` without a session. The audit suffix keeps its own 8-character encoding. |
+| L5 | Ledger rows have the same retention lifetime as their audit rows. | Deleted only together with `audit` (sandbox reset). No separate retention, no backfill. |
+| L6 | Ledger schema creation is permitted only in explicitly opted-in, isolated offline environments. Operational schema migration is not approved. | Tables are created only when L9 is enabled **and** the §3 guards pass. |
+| L7 | Provenance statuses are `retrieved_in_scope`, `retrieved_out_of_scope`, `not_retrieved` and `unverifiable`. | §6. |
+| L8 | A separate `citation_provenance.py` module; the Phase 2.1 checker is preserved. | `backend/app/citation_provenance.py`. `citation_check.py` and its 45/45 fixtures are unchanged. |
+| L9 | The ledger is disabled by default and enabled only through an explicit feature flag. | `CLOUDPILOT_CITATION_LEDGER=1` (§3). |
+| M1 | Enabling the ledger against the operational database. | **Separate, mandatory owner approval. Not granted.** |
 
-**Why L9:** `store.initialize()` runs on every API and MCP start. Without the flag, the first G1 restart on this code
-would silently create tables in the operational database. With it, that requires a deliberate configuration change.
+## 3. Feature boundary (L6, L9, M1)
 
-**M1 (operational migration):** setting `CLOUDPILOT_CITATION_LEDGER=1` for the operational API or MCP server is a
-separate owner approval, requested together with a G1 restart and reported by preflight. It is **not** approved.
+`store.ledger_enabled()` reads `CLOUDPILOT_CITATION_LEDGER` on every call. It follows the existing
+`CLOUDPILOT_REVIEWER_MODE` parsing pattern.
 
-## 3. Schema (created only when L9 is active)
+| Value | Result |
+| --- | --- |
+| unset, empty or `0` | Disabled. |
+| `1` | Enabled, subject to the guards below. |
+| anything else | `LedgerConfigError`. Fails closed and touches no database. |
+
+**Guards when the value is `1`:** either of the following raises `LedgerConfigError` before any database is opened.
+- **Reviewer mode is on** (`CLOUDPILOT_REVIEWER_MODE=1`). Reviewer databases back live supervised sessions.
+- **`CLOUDPILOT_DB_PATH` is not set explicitly.** The implicit default `cloudpilot.db` is the operational layout.
+
+**Limit of these guards:** they make an accidental operational enablement unlikely; they do not prove isolation. If an
+operational deployment sets `CLOUDPILOT_DB_PATH` explicitly, only M1 and preflight protect it.
+
+**Disabled (the default) is byte-for-byte today's behaviour:**
+- `initialize()` creates no ledger tables;
+- `search_runbooks` builds no ledger record;
+- the audit row, packet, errors and telemetry are unchanged;
+- every existing test and checked-in report is unchanged.
+
+**Rollback:** remove the flag. The code never drops or alters ledger tables. A database that already has them keeps
+them unused, and reset still clears them (R10). Offline databases are disposable.
+
+## 4. Required behaviour
+
+| Id | Requirement |
+| --- | --- |
+| R1 | Disabled: database initialization creates no ledger tables. |
+| R2 | Disabled: MCP search and audit behaviour is backward-compatible (§3). |
+| R3 | Enabled: a returned packet's audit row and its retrieval and citation rows are committed in one transaction. |
+| R4 | Enabled: if the ledger write fails for any reason, no packet is returned. The tool raises today's fixed `ToolError` ("the audit record could not be written"), and nothing is committed. |
+| R5 | Missing, legacy, incomplete or ambiguously attributed evidence is `unverifiable`, never automatically `not_retrieved` (§6). |
+| R6 | `reference_found` and `conflicting_guidance` packets both record every citation. Refusal outcomes record a retrieval row with zero citations. |
+| R7 | Old audit rows are never backfilled. Enabling the flag on an existing database creates empty tables and leaves every existing row unchanged. |
+| R8 | Public endpoints expose no ledger data. `/api/dashboard` (public summary and reviewer view) and `/api/audit` are unchanged and never join ledger tables. No route serves the ledger. |
+| R9 | An MCP session is never treated as a verified Cominty run. `run_link` is fixed to `unlinked`, and no time window fills it. |
+| R10 | Reset: `reset_sandbox` deletes `runbook_retrieval_citations`, then `runbook_retrievals`, then `audit`, whenever those tables **exist**, whatever the flag says. Foreign keys are enforced (`store.conn`), so the order is required. Reviewer databases still refuse reset. |
+| R11 | Schema, migration, retention and reset regression tests are written and pass **before** any code writes to the ledger (milestone 1, §8). |
+
+## 5. Schema (created only under §3)
 
 ```sql
 CREATE TABLE IF NOT EXISTS runbook_retrievals (
   audit_id          INTEGER PRIMARY KEY REFERENCES audit(id),
-  index_fingerprint TEXT NOT NULL CHECK (length(index_fingerprint) = 64),
+  index_fingerprint TEXT CHECK (index_fingerprint IS NULL OR length(index_fingerprint) = 64),
   status            TEXT NOT NULL CHECK (status IN ('reference_found','conflicting_guidance','no_relevant_document',
                                                     'invalid_request','retrieval_failed')),
   citation_count    INTEGER NOT NULL CHECK (citation_count BETWEEN 0 AND 5),
@@ -58,7 +98,9 @@ CREATE TABLE IF NOT EXISTS runbook_retrievals (
   session_ref       TEXT NOT NULL,
   attribution       TEXT NOT NULL CHECK (attribution IN ('authenticated_session','authenticated_no_session',
                                                          'unverifiable')),
-  run_link          TEXT NOT NULL DEFAULT 'unlinked' CHECK (run_link = 'unlinked')
+  run_link          TEXT NOT NULL DEFAULT 'unlinked' CHECK (run_link = 'unlinked'),
+  CHECK (index_fingerprint IS NOT NULL OR (status = 'retrieval_failed' AND citation_count = 0)),
+  CHECK (citation_count = 0 OR status IN ('reference_found','conflicting_guidance'))
 );
 CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
   audit_id  INTEGER NOT NULL REFERENCES runbook_retrievals(audit_id),
@@ -70,144 +112,171 @@ CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
 );
 ```
 
-- **`client_ref`:** encoded by `store._caller_field`, so it is the same value as the audit suffix's `client=` field,
-  and hashed in reviewer mode.
+- **`index_fingerprint` is NULL only** when the runbook service could not load. In that case `search_runbooks`
+  already returns a `retrieval_failed` refusal with an empty fingerprint and writes an audit row (`service_unavailable`),
+  so NULL records that honestly instead of inventing a value or turning the refusal into an error.
+- **`client_ref`** is the A1-validated OAuth client id, encoded exactly like the audit suffix's `client=` field (hashed
+  in reviewer mode).
 - **`attribution`:**
-  - `authenticated_session`: a token and a session;
-  - `authenticated_no_session`: a token but no session;
+  - `authenticated_session`: a validated token and a session;
+  - `authenticated_no_session`: a validated token without a session (the 2026-07-28 single-request protocol);
   - `unverifiable`: no token, e.g. in-process calls.
-- **Refusals** without a computed fingerprint record the serving index's fingerprint. If none is available, the search
-  is already a `retrieval_failed` refusal, and the store write is refused rather than inventing a value.
 
-## 4. Interfaces
+## 6. Interfaces
 
-### 4.1 Store (the only writer)
+### 6.1 Store, the only writer
 
 ```python
-def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER, *,
-                          ledger: RetrievalRecord | None = None) -> int: ...
+class LedgerConfigError(ValueError): ...
+def ledger_enabled() -> bool: ...          # §3; raises LedgerConfigError
 
 @dataclass(frozen=True)
-class RetrievalRecord:              # built by mcp_server.search_runbooks from the packet, never by the agent
-    index_fingerprint: str
+class RetrievalRecord:                     # built by mcp_server from the packet, never from agent input
+    index_fingerprint: str | None
     status: str
-    citations: tuple[str, ...]      # packet["citations"], in order
-    doc_ids: tuple[str, ...]        # the matching items' doc_id
+    citations: tuple[str, ...]             # packet["citations"], in order
+    doc_ids: tuple[str, ...]               # the matching items' doc_id
     client_ref: str
     session_ref: str
     attribution: str
 
-def ledger_enabled() -> bool: ...   # CLOUDPILOT_CITATION_LEDGER == "1"
-def load_provenance_scope(scope: ProvenanceScope) -> ScopeSnapshot: ...   # read-only; no audit row
+def record_runbook_search(actor, fields, caller=NO_CALLER, *, ledger: RetrievalRecord | None = None) -> int: ...
+def load_provenance_scope(scope: ProvenanceScope) -> ScopeSnapshot: ...   # read-only, no audit row
 ```
 
-**When L9 is active**, `ledger` is required. Before any insert the store validates:
+**When enabled**, `ledger` is required, and all of the following are checked before the transaction commits. Any
+failure raises and nothing is written:
 - `status == fields["status"]`;
-- `len(citations) == fields["citations"] <= 5`, with no duplicates;
-- each citation re-resolves exactly with `grounding.resolve_citation` against the serving index, and `doc_ids` match;
-- the fingerprint equals the serving index fingerprint;
-- `client_ref` and `session_ref` match the `caller` suffix's encoding.
+- `len(citations) == len(doc_ids) == fields["citations"] <= 5`, with no duplicate citations;
+- each citation re-resolves exactly with `grounding.resolve_citation` against the serving index, to the given
+  `doc_id`;
+- `index_fingerprint` equals the serving index fingerprint, or is `None` with `status == "retrieval_failed"` and no
+  citations;
+- `client_ref` equals the `client=` field of `caller`;
+- `session_ref` is `-` exactly when the caller's `session=` field is `-`, and is otherwise `h:` plus 16 hex
+  characters;
+- `attribution` is consistent with both.
 
-Any failure raises before the transaction commits.
+**When disabled**, passing `ledger` is a programming error: it raises `ValueError` and nothing is written.
 
-**When L9 is inactive**, a supplied `ledger` is ignored and nothing is written beyond today's audit row.
+### 6.2 MCP server
 
-### 4.2 MCP server
+- `search_runbooks` builds a `RetrievalRecord` **only when `store.ledger_enabled()` is true**:
+  - `client_ref` from the A1-validated token;
+  - `session_ref` from the full `mcp-session-id` header;
+  - everything else from the packet.
+- Any exception keeps today's path: a fixed `ToolError`, no packet.
+- The wire contract (packet, description, schema, annotations) and the MCP catalog tests are unchanged.
 
-- `search_runbooks` builds a `RetrievalRecord` from the packet and the request context:
-  - `client_ref` from the validated token, as in A1;
-  - `session_ref` from the full `mcp-session-id` header.
-- It passes the record to `record_runbook_search`. On any exception it keeps today's behaviour: a fixed `ToolError`,
-  **no packet**.
-- The tool's wire contract (packet, description, schema, annotations) is unchanged.
-
-### 4.3 Provenance (pure, offline)
+### 6.3 Provenance (pure, offline): `citation_provenance.py`
 
 ```python
 @dataclass(frozen=True)
 class ProvenanceScope:
     client_ref: str
-    session_ref: str                # never "-": a scope names one session
-    min_audit_id: int | None = None
-    max_audit_id: int | None = None
-
-@dataclass(frozen=True)
-class ScopeSnapshot:
-    retrieved: frozenset[tuple[int, str]]   # (audit_id, citation) in scope
-    elsewhere: frozenset[str]               # citations returned only outside the scope
-    fingerprints: frozenset[str]
-    complete: bool                          # ledger active for the whole scope, no unverifiable retrievals in it
+    session_ref: str          # must be h:<16 hex>; "-" is rejected
+    min_audit_id: int         # bounds are required
+    max_audit_id: int
 
 def assess(report: citation_check.CitationReport, snapshot: ScopeSnapshot | None) -> ProvenanceReport: ...
 ```
 
-**Rules, applied in order.** Only findings with Phase 2.1 status `valid` get a provenance status; every other finding
-keeps its Phase 2.1 result.
-1. The result is `unverifiable` if `snapshot is None`, if `complete` is false, or if `len(fingerprints) != 1`.
-2. Otherwise:
-   - `retrieved_in_scope` if `finding.citation` is in `retrieved`;
-   - `retrieved_out_of_scope` if it is in `elsewhere`;
-   - `not_retrieved` if it is in neither.
+**A scope is complete only if all of the following hold.** Otherwise every `valid` finding is `unverifiable` (R5):
+- the ledger tables exist;
+- every `search_runbooks` `tool_call` audit row with an id in `[min_audit_id, max_audit_id]` has a retrieval row. Any
+  row from before the ledger was enabled, or from a disabled period, therefore makes the scope incomplete;
+- no retrieval in that range for the same `client_ref` has an attribution other than `authenticated_session`;
+- the scope's retrievals carry exactly one non-NULL fingerprint;
+- the scope contains at least one retrieval.
 
-`check_report` must be called with `expected_fingerprint` equal to the scope's single fingerprint.
-`ProvenanceReport.summary()` is counts only. No report text is ever copied.
+**When complete**, only Phase 2.1 `valid` findings get a provenance status:
+- `retrieved_in_scope`: returned in the scope;
+- `retrieved_out_of_scope`: returned only to other clients or sessions within the range;
+- `not_retrieved`: neither.
 
-## 5. Invariants (each needs a test)
+Other findings keep their Phase 2.1 result. `check_report` is called with `expected_fingerprint` equal to the scope's
+fingerprint. `assess` never raises. Its `summary()` holds counts only, and no report text is copied.
 
-1. **I1:** no `search_runbooks` packet leaves without its audit row and, when L9 is active, its complete ledger rows,
-   all in one transaction.
-2. **I2:** ledger citation rows for an audit id equal `packet["citations"]` exactly, in order.
-3. **I3:** a refusal writes one retrieval row with `citation_count = 0` and no citation rows.
-4. **I4:** nothing outside the schema columns is stored. A sentinel query and document text never appear in any table.
-5. **I5:** `run_link` is always `unlinked`; no time window ever fills it.
-6. **I6:** a hidden or forbidden tool call (A1) writes no ledger rows.
-7. **I7:** with L9 inactive:
-   - `initialize()` creates no ledger tables;
-   - `reset_sandbox` works on a database without them;
-   - backend behaviour and all existing outputs are unchanged.
-8. **I8:** the Phase 2.1 module and its 45/45 fixture results are unchanged.
-9. **I9:** `public_audit_summary()` exposes no ledger data, and no route serves the ledger.
+## 7. Invariants (each has a test)
 
-## 6. Tests and evaluation
+1. **I1:** with the ledger enabled, no packet leaves without its audit row and complete ledger rows, all in one
+   transaction (R3, R4).
+2. **I2:** citation rows for an audit id equal `packet["citations"]` in order, for `reference_found` and
+   `conflicting_guidance` (R6).
+3. **I3:** a refusal outcome with an audit row has one retrieval row with zero citations. An authorization refusal has
+   none (L2).
+4. **I4:** nothing outside the schema columns is stored. A sentinel query and document text appear in no table.
+5. **I5:** `run_link` is always `unlinked` (R9).
+6. **I6:** with the ledger disabled, behaviour and outputs are unchanged and no ledger table exists (R1, R2).
+7. **I7:** no backfill. Enabling on an existing database leaves existing rows byte-identical (R7).
+8. **I8:** the Phase 2.1 module and its 45/45 results are unchanged (L8).
+9. **I9:** no route or public summary exposes ledger data (R8).
+10. **I10:** reset clears the ledger tables before `audit` whenever they exist (R10).
 
-| Area | Tests |
+## 8. Implementation sequence (separate PRs, offline, CI green before the next)
+
+1. **Milestone 1: flag, guarded schema, reset and regression tests (R1, R7, R10, R11).** No ledger writes and no MCP
+   change. The detailed scope is below.
+2. **Atomic recording:** `RetrievalRecord`, `record_runbook_search(ledger=…)` and `search_runbooks`. Tests for I1–I5:
+   atomicity (injected failure on each insert), validation refusals, concurrency, attribution (operator and knowledge,
+   session and single-request, in-process, reviewer hashing), `service_unavailable` with a NULL fingerprint.
+3. **Provenance:** `load_provenance_scope` and `assess`. Tests for every status, a bounded or incomplete scope, a
+   legacy range, a mixed or NULL fingerprint, `authenticated_no_session` ambiguity, an empty scope, duplicates, and
+   never raising.
+4. **Offline evaluation v2:** `backend/evaluation/citation/fixtures_v2.json` (synthetic reports plus synthetic ledger
+   snapshots) and an extended `scripts/evaluate_citations.py`. v1 stays byte-identical. The metrics describe the
+   scorer, not agent grounding.
+5. **Preflight and gate text:** `scripts/preflight.py` reports the flag state and whether ledger tables exist. Draft
+   the M1 and G1 request text. Nothing is enabled operationally.
+
+### Milestone 1 in detail
+
+**Files:**
+- `backend/app/store.py`:
+  - `LedgerConfigError` and `ledger_enabled()`, with the §3 guards;
+  - `_LEDGER_SCHEMA` (the §5 DDL);
+  - a call in `initialize()` that runs only when enabled;
+  - `reset_sandbox` deleting `runbook_retrieval_citations`, then `runbook_retrievals`, before `audit` when those
+    tables exist (checked in `sqlite_master`).
+- `backend/tests/test_citation_ledger_schema.py` (new).
+- No change to `mcp_server.py`, `api.py`, `citation_check.py`, CI, dependencies or checked-in reports.
+
+**Tests:**
+
+| Test | Asserts |
 | --- | --- |
-| Atomicity | An injected failure on each insert rolls back the audit row and returns no packet. Telemetry records `audit_failed`. |
-| Validation | Each of these is refused and nothing is written: non-index citation, wrong fingerprint, count mismatch, duplicate, caller mismatch. |
-| Concurrency | N parallel searches give N audit rows, each with exactly its own citation rows. |
-| Attribution | Operator and knowledge clients; session and single-request protocols; in-process call → `unverifiable`; reviewer mode → hashed `client_ref`. |
-| Opt-in (L9) | Flag unset: no tables, no ledger writes, the full existing suite unchanged. Flag set on an existing database: tables created, old rows untouched. |
-| Reset | Children are deleted first. Reviewer databases still refuse reset. |
-| Privacy | Sentinel query never stored; dashboard summary unchanged; `/api/audit` unchanged. |
-| Provenance | Each status, duplicates, a mixed-fingerprint scope, an incomplete scope, and a report with no `valid` findings. The function never raises. |
-| Evaluation | `backend/evaluation/citation/fixtures_v2.json`: synthetic reports plus synthetic ledger snapshots, scored by an extended `evaluate_citations.py`. v1 stays byte-for-byte as is. The metrics describe the scorer on synthetic data, not agent grounding. |
+| flag parsing | unset, `""` and `0` mean disabled; `1` means enabled; `true`, `yes`, ` 1` and `2` raise `LedgerConfigError` and touch no file |
+| disabled initialize | fresh temporary database: no `runbook_retrieval%` table; the table set equals the pre-ledger set |
+| guard: implicit path | flag `1` without `CLOUDPILOT_DB_PATH` raises before any database is created or opened (temporary working directory stays empty) |
+| guard: reviewer mode | flag `1` with `CLOUDPILOT_REVIEWER_MODE=1` raises before the reviewer database is opened |
+| enabled schema | columns, primary keys, foreign keys (`PRAGMA foreign_key_list`) and CHECKs exist; `initialize()` twice is idempotent |
+| CHECK and FK rejection | each of these raises `IntegrityError`: fingerprint of the wrong length; NULL fingerprint with `reference_found`; citations on `no_relevant_document`; `run_link` other than `unlinked`; bad attribution; position 6; duplicate citation; a citation row without a retrieval row; a retrieval row without an audit row; deleting an audit row that has a retrieval |
+| no backfill (R7) | a database built with the flag off and populated with audit rows (including `search_runbooks`): enabling creates empty tables, and a dump of every existing table is byte-identical |
+| rollback | enable, insert synthetic rows, disable: `initialize()` succeeds, does not drop, and normal operations work; re-enabling is idempotent |
+| reset (R10) | enabled with ledger rows: reset succeeds, ledger tables are empty and `audit` is reseeded. Flag removed but tables present: reset still succeeds and clears them. Tables absent: reset behaves as today. Reviewer databases still refuse reset |
+| retention (L5) | no code path other than reset deletes from the ledger tables (source scan), and reset removes them together with `audit` |
+| exposure (R8) | with the ledger enabled and populated: `public_audit_summary()`, `/api/dashboard` and `/api/audit` responses are identical to a disabled run on the same seed |
+
+**The milestone fails if:**
+- any ledger table appears while the flag is off;
+- any existing test, MCP catalog or authorization test, or checked-in report changes;
+- any `DROP` or `ALTER` of an existing table is added;
+- a guard can be bypassed;
+- reset fails in any flag or table state;
+- the tests open a non-temporary database.
 
 **Acceptance:**
-- the full backend suite passes on Python 3.12 (CI) and 3.13;
-- Safety 26/26 with byte-identical reports;
-- Agent Lab 13/13;
-- RAG `--check` green;
-- citation v1 45/45 unchanged;
-- the MCP catalog and authorization tests pass unchanged;
-- a 100 % fixture agreement on v2;
-- no operational database is opened.
+- the new tests pass on Python 3.12 (CI) and 3.13;
+- the full suite shows 2160 plus the new tests passed, 1 skipped;
+- Safety 26/26 with byte-identical reports, Agent Lab 13/13, RAG `--check` and citation 45/45 are unchanged;
+- GitHub Actions is green;
+- the diff touches only `store.py` and the new test file.
 
-## 7. Implementation sequence (separate PRs, each offline, CI green before the next)
+## 9. Remaining risks
 
-1. **Store and schema behind L9.** Tables, `RetrievalRecord`, the extended `record_runbook_search`, and the reset order.
-   No caller passes a record yet. Tests for I3–I5, I7 and I9.
-2. **Atomic recording in `search_runbooks`.** Build and pass the record. Tests for I1, I2, I6, atomicity, concurrency
-   and attribution.
-3. **Provenance module.** `load_provenance_scope` (read-only) and `assess`, composed with `check_report`. Provenance
-   tests.
-4. **Offline evaluation v2.** Fixtures, the CLI extension and docs (`docs/PHASE_2_2_CITATION_LEDGER.md`).
-5. **Preflight and gate request (no execution).** `scripts/preflight.py` reports the L9 state and whether the ledger
-   tables exist. Draft the M1 and G1 request text. Nothing is enabled operationally.
-
-## 8. Remaining risks
-
-- `caller_digest` is unkeyed (#27 residual). Anyone holding a raw session id can recompute `session_ref`. That is
-  acceptable for a correlation handle, but the HMAC decision (roadmap item 10) applies here too.
-- Session scope relies on one evaluation client and one session per run (evaluation plan §4). It is not run
-  attribution.
-- Until M1 and G1, no operational retrieval is ever recorded. Provenance for live Cominty runs stays `unverifiable`.
+- `caller_digest` is unkeyed (#27 residual). A holder of a raw session id can recompute `session_ref`. Session ids are
+  high-entropy, so the digest discloses nothing by itself, but the HMAC decision (roadmap item 10) applies here too.
+- The §3 guards reduce, but cannot eliminate, the chance of enabling the ledger on an operational database. M1 and
+  preflight remain the controls.
+- Session scope assumes one evaluation client and one session per run (evaluation plan §4). It is not run attribution.
+- Until M1 and G1, no operational retrieval is recorded. Provenance for live Cominty runs stays `unverifiable`.

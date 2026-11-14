@@ -113,6 +113,9 @@ D2, D2a, D2b in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` cover the offline poli
 8. Phase 2.1 (merged in #32): `app/citation_check.py` checks only that runbook citations in report text resolve against the
    index; `scripts/evaluate_citations.py` scores it on synthetic fixtures. Offline library only: not an MCP tool, not an
    API route, no provenance (that is the Phase 2.2 ledger, not started). `docs/PHASE_2_1_CITATION_VALIDATION.md`.
+9. Phase 2.2 (not implemented): design decisions D5 and L1–L9 accepted 2026-11-14 for isolated offline development
+   only (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). The ledger is off by default (`CLOUDPILOT_CITATION_LEDGER`);
+   enabling it on the operational database is M1, not approved.
 
 Retrieval limits: BM25 with gate 0.35; held-out paraphrase R@5 is 0.1 (`docs/RAG_EVALUATION_RESULTS.md`). BGE and
 synonym results in `docs/PHASE_7A2_DEVELOPMENT_RESULTS.md` are development-only, not a held-out claim.

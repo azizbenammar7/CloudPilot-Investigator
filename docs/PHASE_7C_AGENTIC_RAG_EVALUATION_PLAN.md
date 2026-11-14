@@ -144,8 +144,8 @@ acceptance approves none of these gates.
 ## 7. Open owner decisions
 
 - **D3:** run quota, `max_steps` and budget.
-- **D5:** citation ids in the ledger. Open: the earlier feature PR is unavailable, so "merge = acceptance" no longer
-  applies. Decide it with L1–L8 in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`.
+- **D5:** citation ids in the ledger. **Accepted** 2026-11-14 with L1–L9 for offline development (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`).
+  Operational enablement is M1, not approved.
 - The structured-report prompt text (G3).
 - The fresh-incident set sign-off before hash-lock.
 - Whether to return the retrieval id to the agent: an output-contract change that would let reports name their

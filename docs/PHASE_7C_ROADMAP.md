@@ -59,7 +59,7 @@ tested**. Offline verification never stands in for Cominty verification.
 
 | Item | Depends on |
 | --- | --- |
-| (1) citation ledger (Phase 2.2) | #24 (PR #30) merged ✓; #27 merged ✓; PR #32 merged ✓ (Phase 2.1 checker, A1 client identity); owner decision D5 and decisions L1–L8 in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md` |
+| (1) citation ledger (Phase 2.2) | #24 (PR #30) merged ✓; #27 merged ✓; PR #32 merged ✓ (Phase 2.1 checker, A1 client identity); D5 and L1–L9 accepted ✓ (offline, 2026-11-14; `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`); M1 not approved |
 | (2) citation verifier | identifier half: Phase 2.1 (implemented, merged in PR #32); provenance half: (1) |
 | (3) sufficiency / abstention scoring | (2), (5) |
 | (4) tool-selection evaluation | (5), (6) |
@@ -80,8 +80,8 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 - **Status:** **not implemented** (Phase 2.2). The design document cited earlier is on a branch that does not exist;
   the open assumptions and the recommended design are in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`.
-- **Depends on:** #24 merged ✓ (so audit metadata is exact); PR #32 merged ✓; owner decision D5 (the ledger stores
-  citation ids) and decisions L1–L8 of the readiness review.
+- **Depends on:** #24 merged ✓ (so audit metadata is exact); PR #32 merged ✓; D5 and L1–L9 accepted ✓ (offline,
+  2026-11-14; `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). Enabling it operationally is M1, not approved.
 - **Tasks:** (sketch only)
   1. A ledger of citations per retrieval event, written in the **same transaction** as the `search_runbooks` audit row
      (`store.record_runbook_search`). Any agent-run reference is NULL ("unlinked") unless a trusted path verified it. It
@@ -250,7 +250,7 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 - Fresh fixtures (5) hash-locked.
 - Preflight (9) extended.
 - Offline evaluation (8) green on one commit.
-- Owner decisions recorded: D2 ✓ (with D2a and D2b, 2026-11-14), D3 (cost), D5 (ledger), L1–L8 (ledger design), the
+- Owner decisions recorded: D2 ✓ (with D2a and D2b, 2026-11-14), D3 (cost), D5 ✓ and L1–L9 ✓ (ledger design, offline), M1 (not approved), the
   run-association choice (item 1.3) and item 10. Exit criterion: a single commit
 SHA for which every offline check is green and a gate request for G1 can be filed. Paid runs (G4) come only after
 G1 → G5 → G1 → G2 → G3, including the ADR §5 connection experiment.
