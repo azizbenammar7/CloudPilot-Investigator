@@ -1,10 +1,11 @@
 # Phase 2.2 readiness review: transactional citation ledger
 
 **Status:** planning only. Nothing here is implemented, and this document changes no code, schema, configuration or
-evidence. Decisions L1–L8 (§4) are open. G1–G5 are unapproved.
+evidence. Decisions D5 and L1–L9 were accepted on 2026-11-14 for offline development only; the binding
+specification is `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`. M1 and G1–G5 are unapproved.
 **Date:** 2026-11-14.
-**Sources:** `main` at `8380eef`, and PR #32 (`integration/agent-security-citation-v1`, head `b1b6c9b`, open, CI green,
-not merged). PR #32 holds Phase 7C A1 tool authorization and the Phase 2.1 checker.
+**Sources:** `main` at `8380eef`, and PR #32 (`integration/agent-security-citation-v1`, head `b1b6c9b`), merged into
+`main` as `a945edd` on 2026-11-14. PR #32 holds Phase 7C A1 tool authorization and the Phase 2.1 checker.
 **Replaces:** references to `docs/PHASE_7C_CITATION_LEDGER.md` on branch `claude/phase-7c-citation-ledger`. That branch
 was not found on `origin` on 2026-11-12 or 2026-11-14, so nothing from it is assumed.
 
@@ -38,7 +39,7 @@ support, and it does not make a Phase 2.1 `valid` result mean "grounded" on its 
 | 4 | Verifier classes `grounded` / `foreign` / `fabricated` / `edited` | Phase 2.1 implements `valid` / `malformed` / `unknown` / `inconsistent` / `unverifiable` | Keep Phase 2.1 unchanged and add a **separate** provenance layer (§3.7). Never a second `citation_check`. |
 | 5 | The ledger can be "keyed by `client=`" | `client=` exists only inside `detail` in the base schema, and is hashed in reviewer mode | Store attribution in ledger columns with the same encoding as the audit suffix (L4). |
 | 6 | Only `reference_found` packets carry citations (roadmap item 1 acceptance) | `conflicting_guidance` packets carry them too | Record citations for every packet that has them. |
-| 7 | D5: "merge = acceptance" | The feature PR does not exist | D5 is open; decide it with L1–L8. |
+| 7 | D5: "merge = acceptance" | The feature PR does not exist | Accepted 2026-11-14 with L1–L9 (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). |
 | 8 | A structured report `cloudpilot.citation_report/v1` | Not implemented. Phase 2.1 checks free text. | Not a prerequisite for the ledger. |
 | 9 | The ledger is cleared with the sandbox | `reset_sandbox` lists its tables explicitly | Add the ledger tables to the reset (L6). |
 | 10 | The packet and the audit are written together | The search runs before the audit write, which stores only a count | Extend the single store write to take the citations (§3.2). |
@@ -186,6 +187,10 @@ CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
 
 ## 4. Decisions needed before implementation
 
+**Accepted 2026-11-14** (offline only) as recorded in `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md` §2, with these refinements: L2 excludes authorization
+refusals before search execution; L6 is now "schema only in opted-in, isolated offline environments"; L9 (opt-in flag)
+and M1 (operational enablement, not approved) were added. The table below is the original recommendation.
+
 | Id | Decision | Recommendation |
 | --- | --- | --- |
 | D5 | Store citation ids in a ledger at all | Yes; ids only (§3.1) |
@@ -194,12 +199,12 @@ CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
 | L3 | Extend `record_runbook_search` or add a sibling store function | One store function and one transaction; either name |
 | L4 | `session_ref`: 8-character prefix or digest of the full id | Digest of the full id (§3.3) |
 | L5 | Retention beyond `reset_sandbox` | None separate; same lifetime as the audit |
-| L6 | Creating the tables in the operational database at the next G1 restart | Allowed, reported by preflight and named in the G1 request |
+| L6 | Creating the tables in the operational database at the next G1 restart | **Superseded:** not allowed implicitly. `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md` makes the ledger opt-in (L9), and enabling it operationally is a separate approval (M1) |
 | L7 | Provenance status names | `retrieved_in_scope`, `retrieved_out_of_scope`, `not_retrieved`, `unverifiable` |
 | L8 | Module name for the provenance layer | Anything except `citation_check` |
 
-Also before implementation: merge PR #32 (Phase 2.1 and A1) so the ledger builds on the merged checker and on the A1
-client identity.
+Prerequisite met: PR #32 (Phase 2.1 and A1) is merged (`a945edd`), so the ledger builds on the merged checker and on
+the A1 client identity.
 
 ## 5. What Phase 2.2 will still not prove
 
