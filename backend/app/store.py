@@ -32,6 +32,57 @@ def db_path() -> Path:
     return Path(os.environ.get("CLOUDPILOT_DB_PATH", "cloudpilot.db"))
 
 
+# Phase 2.2 citation ledger, milestone 1: feature flag and guarded schema only (docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md
+# §3, §5). Nothing in the application writes ledger rows yet. Enabling the ledger against the operational database is
+# owner approval M1, which is not granted; the guards below make an accidental enablement fail closed.
+LEDGER_FLAG = "CLOUDPILOT_CITATION_LEDGER"
+LEDGER_TABLES = ("runbook_retrieval_citations", "runbook_retrievals")  # children first: the deletion order
+_LEDGER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS runbook_retrievals (
+  audit_id          INTEGER PRIMARY KEY REFERENCES audit(id),
+  index_fingerprint TEXT CHECK (index_fingerprint IS NULL OR length(index_fingerprint) = 64),
+  status            TEXT NOT NULL CHECK (status IN ('reference_found','conflicting_guidance','no_relevant_document',
+                                                    'invalid_request','retrieval_failed')),
+  citation_count    INTEGER NOT NULL CHECK (citation_count BETWEEN 0 AND 5),
+  client_ref        TEXT NOT NULL,
+  session_ref       TEXT NOT NULL,
+  attribution       TEXT NOT NULL CHECK (attribution IN ('authenticated_session','authenticated_no_session',
+                                                         'unverifiable')),
+  run_link          TEXT NOT NULL DEFAULT 'unlinked' CHECK (run_link = 'unlinked'),
+  CHECK (index_fingerprint IS NOT NULL OR (status = 'retrieval_failed' AND citation_count = 0)),
+  CHECK (citation_count = 0 OR status IN ('reference_found','conflicting_guidance'))
+);
+CREATE TABLE IF NOT EXISTS runbook_retrieval_citations (
+  audit_id  INTEGER NOT NULL REFERENCES runbook_retrievals(audit_id),
+  position  INTEGER NOT NULL CHECK (position BETWEEN 1 AND 5),
+  citation  TEXT NOT NULL,
+  doc_id    TEXT NOT NULL,
+  PRIMARY KEY (audit_id, position),
+  UNIQUE (audit_id, citation)
+);
+"""
+
+
+class LedgerConfigError(ValueError):
+    """The citation-ledger flag is malformed, or set where the ledger is not allowed. Messages are fixed text: the
+    flag's value and the environment are never echoed."""
+
+
+def ledger_enabled() -> bool:
+    """Unset, empty or "0": disabled. Exactly "1": enabled, but only with an explicitly configured CLOUDPILOT_DB_PATH
+    and outside reviewer mode. Anything else fails closed. Reads only environment variables, never a database."""
+    value = os.environ.get(LEDGER_FLAG, "")
+    if value in ("", "0"):
+        return False
+    if value != "1":
+        raise LedgerConfigError(f"{LEDGER_FLAG} must be unset, 0 or 1")
+    if reviewer_session.enabled():
+        raise LedgerConfigError("The citation ledger is not allowed in reviewer mode")
+    if not os.environ.get("CLOUDPILOT_DB_PATH", "").strip():
+        raise LedgerConfigError("The citation ledger requires an explicit CLOUDPILOT_DB_PATH")
+    return True
+
+
 @contextmanager
 def conn(write: bool = False, allow_expired: bool = False):
     """write=True takes SQLite's write lock up front (BEGIN IMMEDIATE), so a
@@ -57,6 +108,8 @@ def conn(write: bool = False, allow_expired: bool = False):
 
 
 def initialize(scenario: str = "INC-1042"):
+    # Before any database access: a malformed or disallowed ledger flag fails closed here (Phase 2.2 contract §3).
+    ledger = ledger_enabled()
     # A missing reviewer-mode flag must not let the ordinary reset/API paths open a
     # private reviewer fixture. This read-only marker check runs before migrations.
     path = db_path()
@@ -139,6 +192,8 @@ def initialize(scenario: str = "INC-1042"):
             for column in ("session_id", "incident_id", "reviewer_id", "grant_id"):
                 if column not in {r["name"] for r in db.execute("PRAGMA table_info(agent_runs)")}:
                     db.execute(f"ALTER TABLE agent_runs ADD COLUMN {column} TEXT")
+        if ledger:  # additive and idempotent; never altered, dropped or backfilled
+            db.executescript(_LEDGER_SCHEMA)
         existing = db.execute("SELECT count(*) FROM service").fetchone()[0]
         if not existing:
             if reviewer_session.enabled():
@@ -894,6 +949,13 @@ def reset_sandbox():
         latest = db.execute("SELECT status FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
         if latest and latest["status"] in ("running", "interrupted"):
             return {"error": "Agent execution is unresolved. Verify its remote status before resetting the sandbox."}
+        # Ledger rows reference audit rows and foreign keys are enforced, so they go first: whenever the tables exist,
+        # whatever the flag says now (a database used with the ledger keeps its tables after the flag is removed).
+        present = {row["name"] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?)", LEDGER_TABLES)}
+        for table in LEDGER_TABLES:
+            if table in present:
+                db.execute(f"DELETE FROM {table}")
         for table in ("agent_runs","investigation_decisions","audit","proposals","logs","deployments","incidents","service"):
             db.execute(f"DELETE FROM {table}")
         _seed(db)
