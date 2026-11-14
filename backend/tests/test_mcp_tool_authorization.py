@@ -9,7 +9,9 @@ import asyncio
 import copy
 import dataclasses
 import importlib.metadata
+import inspect
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -30,6 +32,7 @@ except ImportError:
 from test_mcp_auth import ADMIN, CLIENT_ID, CLIENT_SECRET, INIT, MCP_HEADERS, PUBLIC, env, pkce, sse_json
 
 KNOWLEDGE_ID, KNOWLEDGE_SECRET = "knowledge-eval-client", "k" * 40
+# Saved pre-A1 catalog, captured on Python 3.13 (see assert_matches_baseline for the one interpreter-dependent field).
 CATALOG = json.loads((Path(__file__).parent / "fixtures" / "mcp_tool_catalog.json").read_text())
 ALL_TOOLS = [tool["name"] for tool in CATALOG]
 WRITE_TOOLS = {"propose_rollback", "execute_approved_rollback", "record_no_action"}
@@ -136,6 +139,42 @@ def modern(c, access_token, method, params, *, name=None, extra=None):
     return c.post("/mcp", json=body, headers=headers)
 
 
+def runtime_catalog():
+    """The unfiltered in-process catalog (no OAuth, no tool policy), built by the running interpreter."""
+    return [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in asyncio.run(mcp.list_tools())]
+
+
+def _docstring_text(description):
+    """Only for a multi-line description, i.e. one that comes from a multi-line docstring: Python 3.13 strips the
+    docstring's common leading indentation at compile time and 3.12 serves it verbatim (search_runbooks is the only
+    such tool today). inspect.cleandoc removes exactly that indentation and the whitespace-only last line; every word,
+    line break and relative indentation is kept. A single-line description is returned unchanged."""
+    return inspect.cleandoc(description) if "\n" in description else description
+
+
+def assert_matches_baseline(live, baseline, *, exact=sys.version_info >= (3, 13)):
+    """The live catalog equals the saved baseline. Every field except `description` is compared exactly (names,
+    order, input schemas with their required arguments and bounds, annotations, any other metadata), and so is the set
+    of fields per tool. Descriptions are compared after _docstring_text only. With `exact` (the default on Python 3.13,
+    where the fixture was captured) the whole catalog must also match byte for byte."""
+    assert [tool["name"] for tool in live] == [tool["name"] for tool in baseline]
+    assert [sorted(tool) for tool in live] == [sorted(tool) for tool in baseline]
+    assert ([{key: value for key, value in tool.items() if key != "description"} for tool in live]
+            == [{key: value for key, value in tool.items() if key != "description"} for tool in baseline])
+    assert ([_docstring_text(tool["description"]) for tool in live]
+            == [_docstring_text(tool["description"]) for tool in baseline])
+    if exact:
+        assert live == baseline
+
+
+def assert_knowledge_subset(knowledge_tools, operator_tools):
+    """The knowledge catalog is exactly the read-only subset of the operator's catalog from the same server: same
+    entries, same metadata, same order, and no write-capable tool."""
+    assert [tool["name"] for tool in knowledge_tools] == READ_TOOLS
+    assert not WRITE_TOOLS & {tool["name"] for tool in knowledge_tools}
+    assert knowledge_tools == [tool for tool in operator_tools if tool["name"] in READ_TOOLS]
+
+
 # ---- Classification --------------------------------------------------------------------------------------------------
 
 def test_every_registered_tool_has_an_explicit_classification():
@@ -161,11 +200,15 @@ def test_an_unclassified_tool_stops_the_server_from_building(monkeypatch, tmp_pa
 
 # ---- Operator profile: unchanged ------------------------------------------------------------------------------------
 
-def test_operator_catalog_is_byte_for_byte_the_pre_a1_catalog(app_client):
-    tools = rpc(app_client, operator(app_client), "tools/list")["result"]["tools"]
-    assert tools == CATALOG
-    in_process = [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in asyncio.run(mcp.list_tools())]
-    assert in_process == CATALOG
+def test_operator_http_catalog_is_byte_for_byte_the_unfiltered_in_process_catalog(app_client):
+    """The policy hides nothing from the operator: its OAuth tools/list equals the unfiltered server's catalog built by
+    the same interpreter, exactly, with no normalization."""
+    assert rpc(app_client, operator(app_client), "tools/list")["result"]["tools"] == runtime_catalog()
+
+
+def test_operator_catalog_matches_the_saved_pre_a1_baseline(app_client):
+    assert_matches_baseline(rpc(app_client, operator(app_client), "tools/list")["result"]["tools"], CATALOG)
+    assert_matches_baseline(runtime_catalog(), CATALOG)
 
 
 def test_operator_keeps_read_and_write_tools_and_the_approval_gate(app_client):
@@ -181,10 +224,42 @@ def test_operator_keeps_read_and_write_tools_and_the_approval_gate(app_client):
 
 # ---- Knowledge profile ----------------------------------------------------------------------------------------------
 
-def test_knowledge_client_lists_only_read_tools_in_catalog_order(app_client):
-    tools = rpc(app_client, knowledge(app_client), "tools/list")["result"]["tools"]
-    assert [tool["name"] for tool in tools] == READ_TOOLS
-    assert tools == [tool for tool in CATALOG if tool["name"] in READ_TOOLS]
+def test_knowledge_catalog_is_exactly_the_read_subset_of_the_operator_catalog(app_client):
+    operator_tools = rpc(app_client, operator(app_client), "tools/list")["result"]["tools"]
+    knowledge_tools = rpc(app_client, knowledge(app_client), "tools/list")["result"]["tools"]
+    assert_knowledge_subset(knowledge_tools, operator_tools)
+    assert_matches_baseline(knowledge_tools, [tool for tool in CATALOG if tool["name"] in READ_TOOLS])
+
+
+def test_an_accidentally_exposed_write_tool_fails_the_knowledge_catalog_check(app_client, monkeypatch):
+    """Regression strength: a policy mistake that grants a write tool to the knowledge profile is visible on the wire
+    and fails the check above."""
+    monkeypatch.setitem(tool_access.PROFILES, tool_access.KNOWLEDGE,
+                        tool_access.PROFILES[tool_access.KNOWLEDGE] | {"propose_rollback"})
+    operator_tools = rpc(app_client, operator(app_client), "tools/list")["result"]["tools"]
+    knowledge_tools = rpc(app_client, knowledge(app_client), "tools/list")["result"]["tools"]
+    assert "propose_rollback" in [tool["name"] for tool in knowledge_tools]
+    with pytest.raises(AssertionError):
+        assert_knowledge_subset(knowledge_tools, operator_tools)
+
+
+@pytest.mark.parametrize("change", ["schema", "description", "annotations", "order"])
+def test_the_knowledge_subset_check_compares_metadata_and_order_not_just_names(change):
+    operator_tools = runtime_catalog()
+    knowledge_tools = copy.deepcopy([tool for tool in operator_tools if tool["name"] in READ_TOOLS])
+    assert_knowledge_subset(knowledge_tools, operator_tools)
+    by_name = {tool["name"]: tool for tool in knowledge_tools}
+    if change == "schema":
+        by_name["get_incident"]["inputSchema"]["properties"]["incident_id"]["maxLength"] = 10_000
+    elif change == "description":
+        by_name["get_incident"]["description"] += " May write."
+    elif change == "annotations":
+        by_name["search_runbooks"]["annotations"]["readOnlyHint"] = False
+    else:
+        knowledge_tools.reverse()
+    with pytest.raises(AssertionError):
+        assert_knowledge_subset(knowledge_tools, operator_tools)
+
 
 
 def test_knowledge_client_can_call_read_tools(app_client):
@@ -453,3 +528,74 @@ def test_official_mcp_client_over_a_loopback_socket(tmp_path, monkeypatch):
     assert len(proposals) == 1 and proposals[0]["status"] == "pending" and proposals[0]["created_by"] == "mcp-agent"
     refused = rejections()
     assert len(refused) == 1 and refused[0].startswith("propose_rollback reason=forbidden_tool fields=- client=e2e-knowledge ")
+
+
+# ---- Regression strength of the baseline comparison -----------------------------------------------------------------
+
+def _mutated(change):
+    tools = copy.deepcopy(runtime_catalog())
+    change({tool["name"]: tool for tool in tools}, tools)
+    return tools
+
+
+def _reword(tool):
+    assert "never" in tool["description"]
+    tool["description"] = tool["description"].replace("never", "always", 1)
+
+
+CATALOG_MUTATIONS = {
+    "renamed_tool": lambda by_name, tools: by_name["get_incident"].update(name="get_incident_v2"),
+    "reordered_tools": lambda by_name, tools: tools.insert(0, tools.pop()),
+    "dropped_required_argument": lambda by_name, tools: by_name["propose_rollback"]["inputSchema"]["required"].remove(
+        "reason"),
+    "changed_argument_type": lambda by_name, tools: by_name["search_runbooks"]["inputSchema"]["properties"]["k"].update(
+        type="string"),
+    "widened_argument_bound": lambda by_name, tools: by_name["search_runbooks"]["inputSchema"]["properties"]["k"].update(
+        maximum=50),
+    "added_argument": lambda by_name, tools: by_name["get_incident"]["inputSchema"]["properties"].update(
+        admin={"type": "boolean"}),
+    "flipped_read_only_annotation": lambda by_name, tools: by_name["search_runbooks"]["annotations"].update(
+        readOnlyHint=False, destructiveHint=True),
+    "dropped_annotations": lambda by_name, tools: by_name["search_runbooks"].pop("annotations"),
+    "write_tool_annotated_read_only": lambda by_name, tools: by_name["propose_rollback"].update(
+        annotations={"readOnlyHint": True}),
+    "added_metadata_field": lambda by_name, tools: by_name["get_incident"].update(_meta={"scope": "admin"}),
+    "reworded_multiline_description": lambda by_name, tools: _reword(by_name["search_runbooks"]),
+    "reworded_single_line_description": lambda by_name, tools: by_name["get_incident"].update(
+        description=by_name["get_incident"]["description"] + " Writes."),
+    "removed_description_line": lambda by_name, tools: by_name["search_runbooks"].update(
+        description="\n".join(by_name["search_runbooks"]["description"].split("\n")[:-2])),
+    "removed_tool": lambda by_name, tools: tools.remove(by_name["record_no_action"]),
+}
+
+
+@pytest.mark.parametrize("mutation", sorted(CATALOG_MUTATIONS))
+def test_the_baseline_comparison_rejects_every_meaningful_catalog_change(mutation):
+    """Each mutation is caught by the portable checks alone (exact=False), on every interpreter."""
+    live = _mutated(CATALOG_MUTATIONS[mutation])
+    assert live != runtime_catalog()
+    assert_matches_baseline(runtime_catalog(), CATALOG, exact=False)  # the unmutated catalog passes the same check
+    with pytest.raises(AssertionError):
+        assert_matches_baseline(live, CATALOG, exact=False)
+
+
+def _as_served_by_python_312(description):
+    """The 3.12 form of a multi-line docstring the fixture holds in 3.13 form: the 4-space source indentation on every
+    non-blank continuation line and on the final, whitespace-only line."""
+    first, *rest = description.split("\n")
+    return "\n".join([first, *("    " + line if line or index == len(rest) - 1 else line
+                                for index, line in enumerate(rest))])
+
+
+def test_the_baseline_comparison_tolerates_only_the_python_312_docstring_indentation():
+    """Positive control: the one difference between interpreters is accepted by the portable check, and it is exactly
+    what this interpreter serves. The byte-for-byte check (Python 3.13) still rejects it."""
+    baseline = next(tool for tool in CATALOG if tool["name"] == "search_runbooks")["description"]
+    as_312 = _as_served_by_python_312(baseline)
+    assert as_312 != baseline and as_312.split() == baseline.split()
+    served = next(tool for tool in runtime_catalog() if tool["name"] == "search_runbooks")["description"]
+    assert served == (baseline if sys.version_info >= (3, 13) else as_312)
+    live = _mutated(lambda by_name, tools: by_name["search_runbooks"].update(description=as_312))
+    assert_matches_baseline(live, CATALOG, exact=False)
+    with pytest.raises(AssertionError):
+        assert_matches_baseline(live, CATALOG, exact=True)

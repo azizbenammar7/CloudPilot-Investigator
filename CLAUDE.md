@@ -34,7 +34,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2139 passed, 1 skipped (7C A1 + Phase 2.1)
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2160 passed, 1 skipped (7C A1 + Phase 2.1)
 .venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 

@@ -26,8 +26,11 @@ taken from older documents):
 | Any other client, including every dynamically registered (DCR) client | none |
 | No authenticated identity on a served server | none |
 
-The operator keeps the same catalog byte for byte: names, order, descriptions, input schemas and annotations are
-pinned against `backend/tests/fixtures/mcp_tool_catalog.json`, captured from the code before A1. Approval is still
+The operator keeps the same catalog: its OAuth `tools/list` is byte for byte the unfiltered server's catalog on the same
+interpreter, and names, order, descriptions, input schemas and annotations are pinned against
+`backend/tests/fixtures/mcp_tool_catalog.json`, captured from the code before A1 on Python 3.13. That comparison is byte
+for byte on 3.13; on 3.12 only a multi-line description's docstring indentation (which 3.13 strips at compile time) is
+normalized, and every other field is still compared exactly. Approval is still
 enforced only in `store.execute_approved_rollback`; the policy adds a restriction and never grants anything.
 
 In A1 a knowledge client can only be configured programmatically (the tests do this with synthetic credentials).
@@ -76,7 +79,7 @@ tool only to the operator. Update the catalog snapshot deliberately in the same 
 
 ## Tests
 
-`backend/tests/test_mcp_tool_authorization.py` (26 tests) drives the served ASGI app through OAuth (authorization code,
+`backend/tests/test_mcp_tool_authorization.py` (47 tests, 20 of them mutation and control checks of the catalog assertions) drives the served ASGI app through OAuth (authorization code,
 PKCE, admin-token consent, token exchange) and MCP over HTTP (2025-06-18 sessions and 2026-07-28 single requests). One
 test uses the official MCP Python client over a real loopback socket. Covered: operator catalog snapshot and approval
 gate; knowledge list and read calls; every write tool refused with no state change; hidden and missing tools
