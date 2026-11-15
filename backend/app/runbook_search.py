@@ -23,7 +23,8 @@ from .knowledge.corpus import CATEGORIES, load_corpus
 from .knowledge.engine import (DEFAULT_MIN_COVERAGE, DEFAULT_STRATEGY, CoverageGate, Filters, KnowledgeEngine,
                                RetrievalResponse)
 from .knowledge.retrievers import BM25Retriever
-from .knowledge.grounding import SCHEMA, SCORE_NOTICE, _GUIDANCE, accept_grounding_packet, grounding_packet
+from .knowledge.grounding import (SCHEMA, SCORE_NOTICE, _GUIDANCE, accept_grounding_packet, grounding_packet,
+                                  resolve_citation)
 
 MAX_QUERY_CHARS = 500
 DEFAULT_K = 3
@@ -185,3 +186,31 @@ def search(query: object, category: object = None, k: object = DEFAULT_K) -> Sea
         return service.search(query, category, k)
     except Exception:
         return service._refuse("retrieval_failed", "not_attempted", "retrieval_failed", _metadata(query, category, k))
+
+
+class CitationAuthority:
+    """A read-only view of the serving index for the Phase 2.2 citation ledger: its fingerprint and an exact citation
+    lookup. The store validates ledger records against this without importing the knowledge package (the MCP server is
+    the only bridge between the two). It exposes no text and cannot change the index."""
+    __slots__ = ("_index",)
+
+    def __init__(self, index):
+        self._index = index
+
+    @property
+    def fingerprint(self) -> str:
+        return self._index.fingerprint
+
+    def resolve(self, citation: object) -> tuple[str, str] | None:
+        """(canonical citation, doc_id) of the chunk the citation names exactly, or None. Never raises."""
+        try:
+            chunk = resolve_citation(self._index, citation)
+        except Exception:
+            return None
+        return chunk.citation, chunk.doc_id
+
+
+def citation_authority() -> CitationAuthority | None:
+    """The authority over the index `search` serves from, or None while the service cannot load."""
+    service = default_service()
+    return CitationAuthority(service.engine.index) if service is not None else None

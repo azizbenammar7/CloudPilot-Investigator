@@ -6,6 +6,7 @@ import sqlite3
 import uuid
 import re
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .action_policy import assess_rollback
@@ -81,6 +82,103 @@ def ledger_enabled() -> bool:
     if not os.environ.get("CLOUDPILOT_DB_PATH", "").strip():
         raise LedgerConfigError("The citation ledger requires an explicit CLOUDPILOT_DB_PATH")
     return True
+
+
+# Phase 2.2 milestone 2: atomic citation recording (contract §6.1). One ledger record describes one executed
+# `search_runbooks` call. It holds canonical index citation strings, document ids and encoded identity references only:
+# never query text, runbook text, packets, OAuth tokens or raw MCP session ids (D5, L4).
+_FOUND_STATUSES = ("reference_found", "conflicting_guidance")
+_SESSION_REF = re.compile(r"h:[0-9a-f]{16}")
+
+
+@dataclass(frozen=True)
+class RetrievalRecord:
+    """Built by `build_retrieval_record` from the server's own packet and the server-validated identity. Never from
+    tool arguments or client headers."""
+    index_fingerprint: str | None
+    status: str
+    citations: tuple[str, ...]
+    doc_ids: tuple[str, ...]
+    client_ref: str
+    session_ref: str
+    attribution: str
+
+
+def _attribution(client_ref: str, session_ref: str) -> str:
+    if client_ref == "-":
+        return "unverifiable"
+    return "authenticated_no_session" if session_ref == "-" else "authenticated_session"
+
+
+def build_retrieval_record(packet: dict, client_id: str | None, session_id: str | None) -> RetrievalRecord:
+    """The ledger record for one search packet. `client_id` is the OAuth client of the validated access token (None
+    for in-process calls); `session_id` is the full MCP session id, and only one the transport validated (None
+    otherwise). `client_ref` is encoded exactly like the audit suffix's `client=` field. `session_ref` digests the
+    whole session id (L4); it is unrelated to the 8-character prefix in the audit suffix and cannot be derived from it.
+    A session without an authenticated client is never recorded: such a call is unverifiable."""
+    items = packet["items"]
+    citations = tuple(packet["citations"])
+    if [item["citation"] for item in items] != list(citations):
+        raise ValueError("Invalid citation ledger record")
+    client_ref = _caller_field(client_id, False)
+    session_ref = ("h:" + caller_digest(session_id)
+                   if client_id is not None and type(session_id) is str and session_id else "-")
+    return RetrievalRecord(index_fingerprint=packet["index_fingerprint"] or None, status=packet["status"],
+                           citations=citations, doc_ids=tuple(item["doc_id"] for item in items),
+                           client_ref=client_ref, session_ref=session_ref,
+                           attribution=_attribution(client_ref, session_ref))
+
+
+def _validate_retrieval(record: object, fields: dict, caller: str, authority) -> RetrievalRecord:
+    """Contract §6.1. Every check runs before the write transaction opens; any failure raises a fixed ValueError and
+    nothing is written. `caller` has already passed _checked_caller.
+
+    `authority` is runbook_search.CitationAuthority for the serving index (passed in by the MCP server, the only bridge
+    to the knowledge package: store imports neither runbook_search nor knowledge). Each citation must name exactly
+    the chunk it claims, with the same doc id, in the index whose fingerprint the record states."""
+    invalid = ValueError("Invalid citation ledger record")
+    if type(record) is not RetrievalRecord:
+        raise invalid
+    citations, doc_ids = record.citations, record.doc_ids
+    if (type(citations) is not tuple or type(doc_ids) is not tuple or len(citations) != len(doc_ids)
+            or not all(type(value) is str and value for value in (*citations, *doc_ids))
+            or len(set(citations)) != len(citations) or len(citations) > 5
+            or len(citations) != fields["citations"] or record.status != fields["status"]
+            or (record.status in _FOUND_STATUSES) != bool(citations)):
+        raise invalid
+    if record.index_fingerprint is None:
+        if record.status != "retrieval_failed" or citations:
+            raise invalid
+    else:
+        if (authority is None or type(record.index_fingerprint) is not str
+                or record.index_fingerprint != authority.fingerprint):
+            raise invalid
+        for citation, doc_id in zip(citations, doc_ids):
+            if authority.resolve(citation) != (citation, doc_id):
+                raise invalid
+    client_field, session_field = (token.split("=", 1)[1] for token in caller.split()[-3:-1])
+    if record.client_ref != client_field:
+        raise invalid
+    # The audit's session field is an 8-character prefix (or its digest) and the ledger's is a digest of the full id:
+    # they are never compared, only checked for agreement on whether a session exists at all.
+    if record.session_ref != "-" and (not _SESSION_REF.fullmatch(record.session_ref) or session_field == "-"):
+        raise invalid
+    if record.attribution != _attribution(record.client_ref, record.session_ref):
+        raise invalid
+    if record.attribution == "unverifiable" and record.session_ref != "-":
+        raise invalid
+    return record
+
+
+def _insert_retrieval(db, audit_id: int, record: RetrievalRecord):
+    """Inside the caller's write transaction, right after the audit row: the audit id is the retrieval id (L1)."""
+    db.execute("INSERT INTO runbook_retrievals (audit_id, index_fingerprint, status, citation_count, client_ref, "
+               "session_ref, attribution) VALUES (?,?,?,?,?,?,?)",
+               (audit_id, record.index_fingerprint, record.status, len(record.citations), record.client_ref,
+                record.session_ref, record.attribution))
+    for position, (citation, doc_id) in enumerate(zip(record.citations, record.doc_ids), start=1):
+        db.execute("INSERT INTO runbook_retrieval_citations (audit_id, position, citation, doc_id) VALUES (?,?,?,?)",
+                   (audit_id, position, citation, doc_id))
 
 
 @contextmanager
@@ -560,17 +658,30 @@ _SEARCH_AUDIT = (
 )
 
 
-def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER) -> int:
+def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER, *,
+                          ledger: RetrievalRecord | None = None, authority=None) -> int:
     """The `search_runbooks` audit row. Unlike record_tool_call it never stores arguments: only fixed, validated
-    metadata (no query text, no document text, no citations). Anything outside the allowlist is refused, not stored."""
+    metadata (no query text, no document text, no citations). Anything outside the allowlist is refused, not stored.
+
+    With the citation ledger enabled (Phase 2.2), `ledger` is required and validated, and the audit row, its
+    `runbook_retrievals` row and every `runbook_retrieval_citations` row are written in this one transaction: any
+    failure rolls all of them back. With the ledger disabled, passing `ledger` is refused and nothing else changes."""
+    enabled = ledger_enabled()
     if set(fields) != {name for name, _ in _SEARCH_AUDIT} or not all(check(fields[name]) for name, check in _SEARCH_AUDIT):
         raise ValueError("Invalid runbook search audit fields")
     caller = _checked_caller(caller)
+    if not enabled and (ledger is not None or authority is not None):
+        raise ValueError("The citation ledger is disabled")
+    if enabled:
+        ledger = _validate_retrieval(ledger, fields, caller, authority)
     detail = "search_runbooks " + " ".join(f"{name}={fields[name]}" for name, _ in _SEARCH_AUDIT) + f" {caller}"
     initialize()
     with conn(write=True) as db:
         active = db.execute("SELECT id FROM agent_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
-        return _audit(db, actor, "tool_call", detail, principal=caller, run_id=active["id"] if active else None)
+        audit_id = _audit(db, actor, "tool_call", detail, principal=caller, run_id=active["id"] if active else None)
+        if enabled:
+            _insert_retrieval(db, audit_id, ledger)
+        return audit_id
 
 
 # ---- Rejected MCP tool calls (issue #23) ---------------------------------------------------------------------------

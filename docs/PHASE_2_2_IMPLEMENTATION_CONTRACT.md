@@ -168,6 +168,28 @@ failure raises and nothing is written:
 - Any exception keeps today's path: a fixed `ToolError`, no packet.
 - The wire contract (packet, description, schema, annotations) and the MCP catalog tests are unchanged.
 
+### 6.2a Milestone 2 implementation notes (two real incompatibilities, resolved without changing any decision)
+
+1. **Index validation goes through the adapter.**
+   - **Conflict:** `tests/test_runbook_search.py::test_only_the_mcp_server_uses_the_adapter` enforces an existing
+     architecture rule: `store` imports neither `runbook_search` nor the `knowledge` package, and `mcp_server` is the
+     only bridge between them. So the store cannot call `grounding.resolve_citation` itself.
+   - **Resolution:** `runbook_search.citation_authority()` returns a read-only view of the serving index: its
+     `fingerprint` and an exact `resolve(citation) -> (citation, doc_id)`. `mcp_server` passes it as
+     `record_runbook_search(..., ledger=..., authority=...)`.
+   - **Result:** the store performs every §6.1 check against it, and refuses a fingerprinted record without one.
+2. **The session comes only from a transport-validated session.**
+   - **Conflict:** in `mcp` 2.3.0 only the stateful, handshake-era transport validates `mcp-session-id`: the session
+     must exist and belong to the same credential, or the request gets a 404 before any tool runs. Requests on the
+     2026-07-28 single-request path are routed to a handler that never reads the header, so taking `session_ref` from
+     "the full `mcp-session-id` header" (§6.2) would let a client claim any session there.
+   - **Resolution:** `mcp_server._verified_session_id` uses the header only when the negotiated
+     `ctx.protocol_version` is in the SDK's `HANDSHAKE_PROTOCOL_VERSIONS`. Otherwise the session is absent, and
+     attribution is `authenticated_no_session`.
+   - **Consistency check:** the store checks only that the ledger's `session_ref` and the audit suffix's `session=`
+     agree on whether a session exists. The audit keeps its unvalidated 8-character prefix, which is existing
+     behaviour, and the two are never compared as identities.
+
 ### 6.3 Provenance (pure, offline): `citation_provenance.py`
 
 ```python

@@ -19,6 +19,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
 from mcp.types import ToolAnnotations
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 from . import runbook_search, store, reviewer_session, telemetry, tool_access
 from .runbook_search import CATEGORIES  # the knowledge package is reached only through this read-only adapter
@@ -42,6 +43,22 @@ def _caller(ctx: Context) -> str:
         session, rpc = None, None
     return store.caller_suffix(token.client_id if token else None, session[:8] if session is not None else None, rpc,
                                hashed=reviewer_session.enabled())
+
+
+def _verified_session_id(ctx: Context) -> str | None:
+    """The full MCP session id, only where the SDK validated it (citation ledger attribution, Phase 2.2).
+
+    In mcp 2.3.0 only the stateful, handshake-era transport checks `mcp-session-id`: the session must exist and belong
+    to the credential that opened it, or the request is answered 404 before any tool runs. Requests on the 2026-07-28
+    single-request path (`MCP-Protocol-Version` outside HANDSHAKE_PROTOCOL_VERSIONS) are routed to a handler that
+    never looks at the header, so a session id seen there is unverified client input and is ignored. The served server
+    is pinned to the reviewed SDK version (TOOL_POLICY_SDK_VERSIONS)."""
+    try:
+        headers, version = ctx.headers or {}, ctx.protocol_version
+    except ValueError:  # no request context: an in-process call
+        return None
+    session = headers.get("mcp-session-id")
+    return session if type(session) is str and session and version in HANDSHAKE_PROTOCOL_VERSIONS else None
 
 
 def _record(ctx: Context, tool: str, **arguments):
@@ -179,7 +196,16 @@ def search_runbooks(ctx: Context, query: Any = None, category: Any = None, k: An
         try:
             # Never `_record`: record_tool_call only knows the legacy identifier arguments. This row holds validated
             # search metadata only.
-            audit_id = store.record_runbook_search(ACTOR, fields, _caller(ctx))
+            if store.ledger_enabled():
+                # Phase 2.2: the audit row and the packet's citations commit together or not at all. Identity is the
+                # validated token's client and a transport-validated session only; never arguments or headers.
+                token = get_access_token()
+                ledger = store.build_retrieval_record(outcome.packet, token.client_id if token is not None else None,
+                                                      _verified_session_id(ctx))
+                audit_id = store.record_runbook_search(ACTOR, fields, _caller(ctx), ledger=ledger,
+                                                       authority=runbook_search.citation_authority())
+            else:
+                audit_id = store.record_runbook_search(ACTOR, fields, _caller(ctx))
         except Exception:
             telemetry.attribute(current, "search_error", "audit_failed")
             telemetry.mark_error(current)
