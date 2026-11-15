@@ -219,6 +219,53 @@ def assess(report: citation_check.CitationReport, snapshot: ScopeSnapshot | None
 Other findings keep their Phase 2.1 result. `check_report` is called with `expected_fingerprint` equal to the scope's
 fingerprint. `assess` never raises. Its `summary()` holds counts only, and no report text is copied.
 
+### 6.3a Milestone 3 implementation notes
+
+**Owner decision (2026-11-15):**
+- Provenance scopes are authenticated, server-validated stateful MCP sessions only.
+- There is no client-scoped mode.
+- A call without a validated session (single-request protocol, in-process) can never be a scope.
+- A session is not a Cominty run, and no live evaluation is authorized.
+
+**Where the code lives:**
+- `ProvenanceScope`, `ScopeSnapshot` and `load_provenance_scope` are in `store`. The store may not import the
+  knowledge stack, which `citation_provenance` needs through `citation_check`.
+- `citation_provenance` re-exports them and adds `assess` and `verify_report`.
+- `citation_check` is unchanged.
+
+**Read-only reader:**
+- It never calls `initialize()` or `conn()`, because those create the database, tables and seed rows.
+- It opens SQLite with `mode=ro` and `PRAGMA query_only`, so it cannot create a file, a table or a row.
+- Without an explicit path it uses `CLOUDPILOT_DB_PATH` only when that is set; it never opens the implicit
+  `cloudpilot.db`.
+
+**Scope validation:**
+- `client_ref` is an encoded client reference and never `-`.
+- `session_ref` is `h:` plus 16 hex digits.
+- The bounds are integers with `1 <= min <= max`.
+- Anything else raises `ValueError`.
+
+**Completeness (checked in this order).** The first failure is the snapshot's `reason`, and every `valid` finding is
+then `unverifiable`:
+
+| Reason | Meaning |
+| --- | --- |
+| `database_unavailable` | Missing, unreadable or unconfigured database |
+| `ledger_missing` | Any of the three tables is absent |
+| `ledger_gap` | A `search_runbooks` `tool_call` audit row in range has no retrieval row (legacy, or written while disabled) |
+| `ledger_inconsistent` | A retrieval's `citation_count` differs from its citation rows |
+| `ambiguous_attribution` | The scope's client searched without a validated session in range, or the scope's session digest appears under another client |
+| `empty_scope` | The scope session made no retrieval in range |
+| `no_fingerprint` | Only NULL-fingerprint (failed) retrievals |
+| `multiple_fingerprints` | More than one non-NULL fingerprint in the scope session |
+
+**Classification:**
+- `retrieved_out_of_scope` uses only retrievals under the scope's own fingerprint.
+- A citation seen in range only under another fingerprint is `unverifiable` (`fingerprint_mismatch`), never
+  out-of-scope and never `not_retrieved`.
+- If the Phase 2.1 report's source fingerprint differs from the snapshot's, every `valid` finding is `unverifiable`.
+- `verify_report` passes the snapshot's fingerprint, never one from the report, as `expected_fingerprint`.
+
 ## 7. Invariants (each has a test)
 
 1. **I1:** with the ledger enabled, no packet leaves without its audit row and complete ledger rows, all in one

@@ -34,7 +34,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2302 passed, 1 skipped (through Phase 2.2 milestone 2)
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2364 passed, 1 skipped (through Phase 2.2 milestone 3)
 .venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
@@ -114,9 +114,10 @@ D2, D2a, D2b in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` cover the offline poli
    index; `scripts/evaluate_citations.py` scores it on synthetic fixtures. Offline library only: not an MCP tool, not an
    API route, no provenance (that is the Phase 2.2 ledger, not started). `docs/PHASE_2_1_CITATION_VALIDATION.md`.
 9. Phase 2.2 (offline, ledger off by default): D5 and L1–L9 accepted 2026-11-14 for isolated offline development only
-   (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). Milestone 1 (flag, guarded schema, reset; #34) is merged; milestone 2
-   (atomic recording in `store.record_runbook_search` / `search_runbooks`) is on its own PR; milestone 3 (provenance) is
-   not implemented. Enabling `CLOUDPILOT_CITATION_LEDGER` on the operational database needs owner approval M1 (not granted).
+   (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). Milestones 1 (flag, guarded schema, reset; #34) and 2 (atomic
+   recording; #35) are merged; milestone 3 (read-only provenance, `app/citation_provenance.py`, validated stateful
+   sessions only) is on its own PR; the v2 evaluation (milestone 4) is not implemented. Enabling
+   `CLOUDPILOT_CITATION_LEDGER` on the operational database needs owner approval M1 (not granted).
 
 Retrieval limits: BM25 with gate 0.35; held-out paraphrase R@5 is 0.1 (`docs/RAG_EVALUATION_RESULTS.md`). BGE and
 synonym results in `docs/PHASE_7A2_DEVELOPMENT_RESULTS.md` are development-only, not a held-out claim.

@@ -684,6 +684,134 @@ def record_runbook_search(actor: str, fields: dict, caller: str = NO_CALLER, *,
         return audit_id
 
 
+# ---- Citation provenance snapshot (Phase 2.2 milestone 3) ---------------------------------------------------------
+# An offline, read-only view of the ledger for one authenticated MCP session inside a bounded audit-id range. It never
+# goes through initialize() or conn(): those create the database, tables and seed rows. The reader opens SQLite in
+# read-only mode with query_only, so it cannot create a file, a table or a row. Anything it cannot prove complete and
+# unambiguous comes back incomplete, with a fixed reason; it never guesses. A session is not a Cominty run.
+_PROVENANCE_TABLES = ("audit", "runbook_retrievals", "runbook_retrieval_citations")
+_SCOPE_CLIENT = re.compile(rf"h:[0-9a-f]{{16}}|{_CALLER_VERBATIM}")
+_SEARCH_DETAIL_PREFIX = "search_runbooks "
+
+
+@dataclass(frozen=True)
+class ProvenanceScope:
+    """Chosen by an offline evaluator or operator, never taken from agent output. One OAuth client reference (as the
+    ledger stores it), one full-session digest ("h:" + 16 hex; a client-only or session-less scope does not exist),
+    and an inclusive, positive audit-id range."""
+    client_ref: str
+    session_ref: str
+    min_audit_id: int
+    max_audit_id: int
+
+    def __post_init__(self):
+        if (type(self.client_ref) is not str or self.client_ref == "-" or not _SCOPE_CLIENT.fullmatch(self.client_ref)
+                or type(self.session_ref) is not str or not _SESSION_REF.fullmatch(self.session_ref)
+                or type(self.min_audit_id) is not int or type(self.max_audit_id) is not int
+                or not 1 <= self.min_audit_id <= self.max_audit_id):
+            raise ValueError("Invalid provenance scope")
+
+
+@dataclass(frozen=True)
+class ScopeSnapshot:
+    """What the ledger proves for a scope. `complete` is True only when every check in load_provenance_scope passed;
+    otherwise `reason` names the first failed check and every other field is empty."""
+    complete: bool
+    reason: str
+    fingerprint: str | None = None
+    in_scope: tuple[tuple[str, tuple[int, ...]], ...] = ()  # (citation, audit ids) returned in the scope session
+    out_of_scope: frozenset[str] = frozenset()              # same corpus, other clients or sessions, in range
+    other_fingerprint: frozenset[str] = frozenset()          # returned in range under another corpus fingerprint
+    retrievals: int = 0                                      # retrievals in the scope session
+
+
+def _incomplete(reason: str) -> ScopeSnapshot:
+    return ScopeSnapshot(complete=False, reason=reason)
+
+
+def _provenance_connection(path) -> sqlite3.Connection:
+    """mode=ro never creates the file and never writes; query_only refuses any write on this connection."""
+    db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    db.execute("PRAGMA query_only=ON")
+    return db
+
+
+def load_provenance_scope(scope: ProvenanceScope, path=None) -> ScopeSnapshot:
+    """Read-only snapshot of the ledger for `scope`. `path` defaults to an explicitly configured CLOUDPILOT_DB_PATH; the
+    implicit default database is never opened. Never writes, never creates, never backfills."""
+    if type(scope) is not ProvenanceScope:
+        raise ValueError("Invalid provenance scope")
+    if path is None:
+        configured = os.environ.get("CLOUDPILOT_DB_PATH", "")
+        if not configured.strip():
+            return _incomplete("database_unavailable")
+        path = configured
+    try:
+        db = _provenance_connection(path)
+    except (sqlite3.Error, OSError, ValueError):
+        return _incomplete("database_unavailable")
+    try:
+        return _scope_snapshot(db, scope)
+    except sqlite3.Error:
+        return _incomplete("database_unavailable")
+    finally:
+        db.close()
+
+
+def _scope_snapshot(db: sqlite3.Connection, scope: ProvenanceScope) -> ScopeSnapshot:
+    low, high = scope.min_audit_id, scope.max_audit_id
+    present = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?,?)", _PROVENANCE_TABLES)}
+    if present != set(_PROVENANCE_TABLES):
+        return _incomplete("ledger_missing")
+    # Every executed search in the range must have its retrieval row: a legacy row, or one written while the ledger
+    # was disabled, means the history is not complete, so absence would prove nothing.
+    if db.execute("SELECT 1 FROM audit a WHERE a.id BETWEEN ? AND ? AND a.action='tool_call' "
+                  "AND substr(a.detail, 1, ?) = ? AND NOT EXISTS "
+                  "(SELECT 1 FROM runbook_retrievals r WHERE r.audit_id = a.id) LIMIT 1",
+                  (low, high, len(_SEARCH_DETAIL_PREFIX), _SEARCH_DETAIL_PREFIX)).fetchone():
+        return _incomplete("ledger_gap")
+    if db.execute("SELECT 1 FROM runbook_retrievals r WHERE r.audit_id BETWEEN ? AND ? AND r.citation_count != "
+                  "(SELECT count(*) FROM runbook_retrieval_citations c WHERE c.audit_id = r.audit_id) LIMIT 1",
+                  (low, high)).fetchone():
+        return _incomplete("ledger_inconsistent")
+    rows = db.execute("SELECT audit_id, index_fingerprint, client_ref, session_ref, attribution FROM runbook_retrievals "
+                      "WHERE audit_id BETWEEN ? AND ? ORDER BY audit_id", (low, high)).fetchall()
+    # The same client searching without a validated session (single-request protocol), or the scope's session digest
+    # appearing under another client, makes it impossible to tell what this session saw.
+    if any((client == scope.client_ref and attribution != "authenticated_session")
+           or (session == scope.session_ref and client != scope.client_ref)
+           for _, _, client, session, attribution in rows):
+        return _incomplete("ambiguous_attribution")
+    mine = [(audit_id, fingerprint) for audit_id, fingerprint, client, session, _ in rows
+            if client == scope.client_ref and session == scope.session_ref]
+    if not mine:
+        return _incomplete("empty_scope")
+    fingerprints = {fingerprint for _, fingerprint in mine if fingerprint is not None}
+    if not fingerprints:
+        return _incomplete("no_fingerprint")
+    if len(fingerprints) > 1:
+        return _incomplete("multiple_fingerprints")
+    fingerprint = fingerprints.pop()
+    mine_ids = {audit_id for audit_id, _ in mine}
+    in_scope: dict[str, list[int]] = {}
+    out_of_scope, other_fingerprint = set(), set()
+    for audit_id, citation, row_fingerprint in db.execute(
+            "SELECT c.audit_id, c.citation, r.index_fingerprint FROM runbook_retrieval_citations c "
+            "JOIN runbook_retrievals r ON r.audit_id = c.audit_id WHERE c.audit_id BETWEEN ? AND ? "
+            "ORDER BY c.audit_id, c.position", (low, high)):
+        if audit_id in mine_ids:
+            in_scope.setdefault(citation, []).append(audit_id)
+        elif row_fingerprint == fingerprint:
+            out_of_scope.add(citation)
+        else:
+            other_fingerprint.add(citation)
+    return ScopeSnapshot(complete=True, reason="complete", fingerprint=fingerprint,
+                         in_scope=tuple(sorted((citation, tuple(ids)) for citation, ids in in_scope.items())),
+                         out_of_scope=frozenset(out_of_scope), other_fingerprint=frozenset(other_fingerprint),
+                         retrievals=len(mine))
+
+
 # ---- Rejected MCP tool calls (issue #23) ---------------------------------------------------------------------------
 # A call refused before the tool body runs leaves one `tool_call_rejected` row built only from server-side names:
 #   "<tool|-> reason=<reason> fields=<declared argument names|-> client=… session=… rpc=…"
