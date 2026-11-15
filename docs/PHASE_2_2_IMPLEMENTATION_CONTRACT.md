@@ -266,6 +266,34 @@ then `unverifiable`:
 - If the Phase 2.1 report's source fingerprint differs from the snapshot's, every `valid` finding is `unverifiable`.
 - `verify_report` passes the snapshot's fingerprint, never one from the report, as `expected_fingerprint`.
 
+### 6.4 Milestone 4 implementation notes (offline provenance evaluation v2)
+
+**What it measures:** the deterministic provenance pipeline (`citation_provenance.verify_report`, the store's
+read-only snapshot, the unchanged Phase 2.1 checker) against 40 hand-labelled synthetic scenarios. These metrics
+evaluate deterministic scoring logic on synthetic labelled fixtures. They do not measure LLM accuracy, hallucination
+rate, semantic support or real-agent grounding.
+
+**Where the code lives (and why):**
+- `backend/app/citation_eval_v2.py` is pure: closed vocabularies, a strict loader, scoring, metrics and text output.
+  It opens no database and never classifies provenance.
+- `backend/evaluation/citation_provenance_v2.py` is the runner. For each scenario it writes the fixture's synthetic
+  audit and ledger rows to a new SQLite file in a fresh temporary directory, calls `verify_report` on it, and deletes
+  the directory. It is outside `app/` because the milestone 1 invariant
+  (`test_only_the_store_writes_the_ledger_and_never_rewrites_it`) allows only `store` to name the ledger tables inside
+  the application package. That invariant is unchanged, no `app` module imports the runner, and a test proves the
+  runner is the only other module that names the tables.
+- `scripts/evaluate_citations.py --version v2`; with no `--version` the Phase 2.1 run is byte-identical.
+
+**Fixture contract (`backend/evaluation/citation/fixtures_v2.json`, schema `cloudpilot.citation_provenance_fixtures/v2`):**
+- Every scenario is marked `synthetic: true` and lists its ledger events with explicit audit ids, its scope, and
+  hand-written labels: the scope (complete, reason, fingerprint symbol) and each finding (Phase 2.1 status and
+  reason, provenance and provenance reason, `audit_ids` for `retrieved_in_scope`).
+- The loader rejects unknown schema versions, keys, categories, statuses and reason codes, duplicate ids, invalid
+  scopes (decided by `store.ProvenanceScope` itself), inconsistent ledger events, and any label that marks a valid
+  finding under an incomplete scope as anything other than `unverifiable` for that scope's reason. It repairs nothing.
+
+**No defect found in milestone 3:** every hand-written label agreed with the production verifier.
+
 ## 7. Invariants (each has a test)
 
 1. **I1:** with the ledger enabled, no packet leaves without its audit row and complete ledger rows, all in one
