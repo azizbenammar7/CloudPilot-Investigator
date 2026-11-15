@@ -1,0 +1,2192 @@
+{
+  "schema": "cloudpilot.citation_provenance_fixtures/v2",
+  "synthetic": true,
+  "note": "Synthetic, hand-labelled scenarios for the deterministic citation-provenance scorer (Phase 2.2 milestone 4). Reports, sessions, clients and ledger rows are invented; none comes from a Cominty run, a real agent or the operational database. Labels were written by hand from the contract, not produced by the evaluator. They say nothing about relevance, factual support or agent accuracy. Not derived from, and never tuned on, the RAG sealed holdout.",
+  "fixtures": [
+    {
+      "id": "in-scope-single",
+      "category": "retrieved_in_scope",
+      "synthetic": true,
+      "description": "The scope session retrieved the cited chunk once.",
+      "report": "Resolver timeouts match the runbook symptoms [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01",
+              "RB-DNS-RESOLVE-001@1.5.0#diagnostic-procedures:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "in-scope-conflicting-guidance",
+      "category": "retrieved_in_scope",
+      "synthetic": true,
+      "description": "A conflicting_guidance packet also records its citations; a cited one is in scope.",
+      "report": "Two runbooks disagree; the diagnostic step is RB-DNS-RESOLVE-001@1.5.0#diagnostic-procedures:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "conflicting_guidance",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01",
+              "RB-DNS-RESOLVE-001@1.5.0#diagnostic-procedures:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "in-scope-and-elsewhere",
+      "category": "retrieved_in_scope",
+      "synthetic": true,
+      "description": "Retrieved by the scope session and by another client: in scope wins.",
+      "report": "See RB-DNS-RESOLVE-001@1.5.0#symptoms:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "in-scope-retrieved-twice",
+      "category": "retrieved_twice_in_scope",
+      "synthetic": true,
+      "description": "The scope session retrieved the cited chunk in two separate searches; both audit ids are listed.",
+      "report": "The symptom list (RB-DNS-RESOLVE-001@1.5.0#symptoms:01) matches.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01",
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "other-session-only",
+      "category": "other_session_only",
+      "synthetic": true,
+      "description": "Same client, different validated session: retrieved elsewhere, not in scope.",
+      "report": "Certificate expiry is described in RB-TLS-CERT-001@1.3.0#symptoms:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-beta-0002",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_out_of_scope",
+            "provenance_reason": "retrieved_elsewhere"
+          }
+        ]
+      }
+    },
+    {
+      "id": "other-client-only",
+      "category": "other_client_only",
+      "synthetic": true,
+      "description": "Only another OAuth client retrieved the cited chunk, under the same corpus fingerprint.",
+      "report": "Pool exhaustion: RB-DB-POOL-002@2.0.0#diagnostic-procedures:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DB-POOL-002@2.0.0#diagnostic-procedures:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_out_of_scope",
+            "provenance_reason": "retrieved_elsewhere"
+          }
+        ]
+      }
+    },
+    {
+      "id": "absent-complete-range",
+      "category": "absent_complete_range",
+      "synthetic": true,
+      "description": "Complete, unambiguous range; nobody retrieved the cited (real) chunk.",
+      "report": "Memory pressure per RB-MEM-OOM-001@1.4.0#symptoms:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01",
+              "RB-DNS-RESOLVE-001@1.5.0#diagnostic-procedures:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "absent-retrieved-before-lower-bound",
+      "category": "bounded_range",
+      "synthetic": true,
+      "description": "The scope session retrieved the chunk only before min_audit_id; inside the bounds it is absent.",
+      "report": "Memory pressure per RB-MEM-OOM-001@1.4.0#symptoms:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-MEM-OOM-001@1.4.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 2,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "absent-retrieved-after-upper-bound",
+      "category": "bounded_range",
+      "synthetic": true,
+      "description": "The scope session retrieved the chunk only after max_audit_id; inside the bounds it is absent.",
+      "report": "Memory pressure per RB-MEM-OOM-001@1.4.0#symptoms:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-MEM-OOM-001@1.4.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "other-fingerprint-elsewhere",
+      "category": "different_fingerprint",
+      "synthetic": true,
+      "description": "Retrieved in range only under another corpus fingerprint: unverifiable, never out-of-scope.",
+      "report": "Latency diagnosis: RB-LAT-P95-001@1.2.0#diagnostic-procedures:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "other_a",
+            "status": "reference_found",
+            "citations": [
+              "RB-LAT-P95-001@1.2.0#diagnostic-procedures:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "fingerprint_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scope-under-other-fingerprint",
+      "category": "different_fingerprint",
+      "synthetic": true,
+      "description": "The scope session searched another corpus: Phase 2.1 cannot resolve against the current index (source_set_mismatch), so the identifier is not valid and gets no provenance.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "other_a",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "other_a"
+        },
+        "findings": [
+          {
+            "status": "unverifiable",
+            "reason": "source_set_mismatch",
+            "provenance": null,
+            "provenance_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "missing-database",
+      "category": "missing_ledger_evidence",
+      "synthetic": true,
+      "description": "No ledger database exists at all: missing evidence is unverifiable, never not_retrieved.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01] and memory [RB-MEM-OOM-001@1.4.0#symptoms:01].",
+      "ledger": {
+        "database": "missing",
+        "events": []
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 5
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "database_unavailable",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "database_unavailable"
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "database_unavailable"
+          }
+        ]
+      }
+    },
+    {
+      "id": "missing-ledger-tables",
+      "category": "missing_ledger_evidence",
+      "synthetic": true,
+      "description": "Audit exists but the ledger tables were never created.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "no_ledger_tables",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "legacy_search",
+            "note": "search audit row from a database without the ledger"
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ledger_missing",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ledger_missing"
+          }
+        ]
+      }
+    },
+    {
+      "id": "legacy-search-row-in-range",
+      "category": "legacy_audit_row",
+      "synthetic": true,
+      "description": "A pre-ledger search audit row inside the range makes the history incomplete, even for a citation the scope session did retrieve.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01] and memory [RB-MEM-OOM-001@1.4.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "legacy_search",
+            "note": "written before the ledger existed"
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ledger_gap",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ledger_gap"
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ledger_gap"
+          }
+        ]
+      }
+    },
+    {
+      "id": "legacy-search-row-outside-range",
+      "category": "legacy_audit_row",
+      "synthetic": true,
+      "description": "The legacy row lies below min_audit_id, so the bounded range is complete.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01] and memory [RB-MEM-OOM-001@1.4.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "legacy_search",
+            "note": "written before the ledger existed"
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 2,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              2
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-disabled-then-reenabled",
+      "category": "ledger_disable_reenable_gap",
+      "synthetic": true,
+      "description": "The flag was off for one search between two recorded ones: a gap, so nothing is provable.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01] and memory [RB-MEM-OOM-001@1.4.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "legacy_search",
+            "note": "written while the ledger flag was disabled"
+          },
+          {
+            "audit_id": 3,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 3
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ledger_gap",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ledger_gap"
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ledger_gap"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-reenabled-range-after-gap",
+      "category": "ledger_disable_reenable_gap",
+      "synthetic": true,
+      "description": "Bounds that start after the disabled period are complete again.",
+      "report": "Certificates [RB-TLS-CERT-001@1.3.0#symptoms:01]; resolver [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "legacy_search",
+            "note": "written while the ledger flag was disabled"
+          },
+          {
+            "audit_id": 3,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 3,
+        "max_audit_id": 3
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              3
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "empty-scope",
+      "category": "empty_scope",
+      "synthetic": true,
+      "description": "The scope session made no retrieval in range (another session of the same client did).",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-beta-0002",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "empty_scope",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "empty_scope"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unauthenticated-retrieval-outside",
+      "category": "unauthenticated_retrieval",
+      "synthetic": true,
+      "description": "An unauthenticated in-process retrieval (client '-') can never be a scope; under the same fingerprint it only counts as outside the scope.",
+      "report": "Resolver [RB-DNS-RESOLVE-001@1.5.0#symptoms:01]; certificates [RB-TLS-CERT-001@1.3.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "-",
+            "session": null,
+            "attribution": "unverifiable",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_out_of_scope",
+            "provenance_reason": "retrieved_elsewhere"
+          }
+        ]
+      }
+    },
+    {
+      "id": "authenticated-no-session-same-client",
+      "category": "no_validated_session",
+      "synthetic": true,
+      "description": "The scope client also searched without a validated session in range: attribution is ambiguous.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": null,
+            "attribution": "authenticated_no_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ambiguous_attribution",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ambiguous_attribution"
+          }
+        ]
+      }
+    },
+    {
+      "id": "authenticated-no-session-other-client",
+      "category": "no_validated_session",
+      "synthetic": true,
+      "description": "Another client's session-less search does not make this client's scope ambiguous.",
+      "report": "Certificates [RB-TLS-CERT-001@1.3.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": null,
+            "attribution": "authenticated_no_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_out_of_scope",
+            "provenance_reason": "retrieved_elsewhere"
+          }
+        ]
+      }
+    },
+    {
+      "id": "spoofed-session-header-single-request",
+      "category": "spoofed_session_header",
+      "synthetic": true,
+      "description": "A single-request call claimed a session header; the transport never validated it, so the ledger recorded no session and the claimed session cannot be a scope.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-b",
+            "session": null,
+            "attribution": "authenticated_no_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ],
+            "note": "claimed Mcp-Session-Id on the single-request path was ignored"
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-b",
+        "session": "claimed-but-unvalidated-session-0009",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ambiguous_attribution",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ambiguous_attribution"
+          }
+        ]
+      }
+    },
+    {
+      "id": "spoofed-session-digest-other-client",
+      "category": "spoofed_session_header",
+      "synthetic": true,
+      "description": "The scope's session digest also appears under another client: attribution is ambiguous.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ambiguous_attribution",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ambiguous_attribution"
+          }
+        ]
+      }
+    },
+    {
+      "id": "multiple-fingerprints",
+      "category": "multiple_fingerprints",
+      "synthetic": true,
+      "description": "The scope session searched two different corpora.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "other_a",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "multiple_fingerprints",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "multiple_fingerprints"
+          }
+        ]
+      }
+    },
+    {
+      "id": "null-fingerprint-only",
+      "category": "null_fingerprint",
+      "synthetic": true,
+      "description": "The scope session's only search failed before the index loaded (NULL fingerprint).",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": null,
+            "status": "retrieval_failed",
+            "citations": []
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "no_fingerprint",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "no_fingerprint"
+          }
+        ]
+      }
+    },
+    {
+      "id": "null-fingerprint-with-success",
+      "category": "null_fingerprint",
+      "synthetic": true,
+      "description": "A failed NULL-fingerprint search next to a successful one does not count as a second corpus.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": null,
+            "status": "retrieval_failed",
+            "citations": []
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-citations",
+      "category": "duplicate_citations",
+      "synthetic": true,
+      "description": "Each repeated citation keeps its duplicate_of link and shares the first occurrence's provenance.",
+      "report": "RB-DNS-RESOLVE-001@1.5.0#symptoms:01 first, RB-MEM-OOM-001@1.4.0#symptoms:01 next, then RB-DNS-RESOLVE-001@1.5.0#symptoms:01 and RB-MEM-OOM-001@1.4.0#symptoms:01 again.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ],
+            "duplicate_of": 0
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range",
+            "duplicate_of": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "malformed-identifier",
+      "category": "malformed_identifier",
+      "synthetic": true,
+      "description": "A short version number is not a citation: malformed, no provenance.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "malformed",
+            "reason": "syntax",
+            "provenance": null,
+            "provenance_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-identifier",
+      "category": "unknown_identifier",
+      "synthetic": true,
+      "description": "Well-formed identifier for a document that does not exist: unknown, no provenance.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-999@1.0.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "unknown",
+            "reason": "unknown_document",
+            "provenance": null,
+            "provenance_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "mixed-valid-invalid",
+      "category": "mixed_valid_invalid",
+      "synthetic": true,
+      "description": "Valid, unknown, malformed and version-mismatched identifiers in one report; only the valid one is classified for provenance.",
+      "report": "[RB-DNS-RESOLVE-001@1.5.0#symptoms:01] [RB-DNS-RESOLVE-999@1.0.0#symptoms:01] [RB-DNS-RESOLVE-001@1.5#symptoms:01] [RB-DNS-RESOLVE-001@9.9.9#symptoms:01]",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          },
+          {
+            "status": "unknown",
+            "reason": "unknown_document",
+            "provenance": null,
+            "provenance_reason": null
+          },
+          {
+            "status": "malformed",
+            "reason": "syntax",
+            "provenance": null,
+            "provenance_reason": null
+          },
+          {
+            "status": "inconsistent",
+            "reason": "version_mismatch",
+            "provenance": null,
+            "provenance_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "mixed-valid-invalid-incomplete",
+      "category": "mixed_valid_invalid",
+      "synthetic": true,
+      "description": "Invalid identifiers keep their Phase 2.1 result even when the scope is incomplete.",
+      "report": "[RB-DNS-RESOLVE-001@1.5.0#symptoms:01] [RB-DNS-RESOLVE-999@1.0.0#symptoms:01]",
+      "ledger": {
+        "database": "missing",
+        "events": []
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "database_unavailable",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "database_unavailable"
+          },
+          {
+            "status": "unknown",
+            "reason": "unknown_document",
+            "provenance": null,
+            "provenance_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "four-provenance-statuses",
+      "category": "multiple_provenance_statuses",
+      "synthetic": true,
+      "description": "One report whose valid citations land in all four provenance statuses.",
+      "report": "[RB-DNS-RESOLVE-001@1.5.0#symptoms:01] [RB-TLS-CERT-001@1.3.0#symptoms:01] [RB-MEM-OOM-001@1.4.0#symptoms:01] [RB-LAT-P95-001@1.2.0#diagnostic-procedures:01]",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 3,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "other_a",
+            "status": "reference_found",
+            "citations": [
+              "RB-LAT-P95-001@1.2.0#diagnostic-procedures:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 3
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_out_of_scope",
+            "provenance_reason": "retrieved_elsewhere"
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "fingerprint_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "irrelevant-valid-citations-in-range",
+      "category": "irrelevant_valid_citations",
+      "synthetic": true,
+      "description": "The range holds five retrieved chunks the report never cites; they produce no findings.",
+      "report": "Only this one matters: RB-DNS-RESOLVE-001@1.5.0#symptoms:01. Also RB-K8S-CRASHLOOP-001@2.1.0#preconditions:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01",
+              "RB-DNS-RESOLVE-001@1.5.0#diagnostic-procedures:01",
+              "RB-TLS-CERT-001@1.3.0#symptoms:01",
+              "RB-DB-POOL-002@2.0.0#diagnostic-procedures:01",
+              "RB-MEM-OOM-001@1.4.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-b",
+            "session": "synthetic-session-gamma-0003",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-LAT-P95-001@1.2.0#diagnostic-procedures:01",
+              "RB-TLS-CERT-001@1.3.0#safe-recommended-actions:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "zero-result-retrievals",
+      "category": "zero_result_retrievals",
+      "synthetic": true,
+      "description": "The scope session searched (fingerprinted) but every search returned zero citations.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "no_relevant_document",
+            "citations": []
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "invalid_request",
+            "citations": []
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "not_retrieved",
+            "provenance_reason": "absent_from_complete_range"
+          }
+        ]
+      }
+    },
+    {
+      "id": "shared-session-prefix",
+      "category": "shared_session_prefix",
+      "synthetic": true,
+      "description": "Two sessions share their first eight characters; the full-session digests keep them distinct.",
+      "report": "Resolver [RB-DNS-RESOLVE-001@1.5.0#symptoms:01]; certificates [RB-TLS-CERT-001@1.3.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthsess-0001-first-session",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          },
+          {
+            "audit_id": 2,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthsess-0002-second-session",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-TLS-CERT-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthsess-0001-first-session",
+        "min_audit_id": 1,
+        "max_audit_id": 2
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ]
+          },
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_out_of_scope",
+            "provenance_reason": "retrieved_elsewhere"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no-citations",
+      "category": "no_citations",
+      "synthetic": true,
+      "description": "A report without any citation produces no findings.",
+      "report": "The resolver recovered after the cache was flushed. No runbook was cited.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": []
+      }
+    },
+    {
+      "id": "no-citations-incomplete-scope",
+      "category": "no_citations",
+      "synthetic": true,
+      "description": "No citations and no ledger: no findings, scope still reported incomplete.",
+      "report": "Nothing cited here.",
+      "ledger": {
+        "database": "missing",
+        "events": []
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "database_unavailable",
+          "fingerprint": null
+        },
+        "findings": []
+      }
+    },
+    {
+      "id": "ledger-count-disagrees",
+      "category": "ledger_inconsistent",
+      "synthetic": true,
+      "description": "A retrieval row claims two citations but holds one citation row.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ],
+            "recorded_citation_count": 2
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": false,
+          "reason": "ledger_inconsistent",
+          "fingerprint": null
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "unverifiable",
+            "provenance_reason": "ledger_inconsistent"
+          }
+        ]
+      }
+    },
+    {
+      "id": "non-search-audit-rows-are-not-gaps",
+      "category": "non_search_audit_rows",
+      "synthetic": true,
+      "description": "Another tool's audit row and a rejected search call have no retrieval row by design; not gaps.",
+      "report": "Resolver timeouts [RB-DNS-RESOLVE-001@1.5.0#symptoms:01].",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "other_tool"
+          },
+          {
+            "audit_id": 2,
+            "kind": "rejected_search"
+          },
+          {
+            "audit_id": 3,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DNS-RESOLVE-001@1.5.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 3
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              3
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "superseded-document-in-scope",
+      "category": "retrieved_in_scope",
+      "synthetic": true,
+      "description": "A superseded runbook chunk keeps its Phase 2.1 note and is still in scope.",
+      "report": "Historic guidance RB-DB-POOL-001@1.3.0#symptoms:01.",
+      "ledger": {
+        "database": "present",
+        "events": [
+          {
+            "audit_id": 1,
+            "kind": "search",
+            "client": "client-a",
+            "session": "synthetic-session-alpha-0001",
+            "attribution": "authenticated_session",
+            "fingerprint": "corpus",
+            "status": "reference_found",
+            "citations": [
+              "RB-DB-POOL-001@1.3.0#symptoms:01"
+            ]
+          }
+        ]
+      },
+      "scope": {
+        "client": "client-a",
+        "session": "synthetic-session-alpha-0001",
+        "min_audit_id": 1,
+        "max_audit_id": 1
+      },
+      "expected": {
+        "scope": {
+          "complete": true,
+          "reason": "complete",
+          "fingerprint": "corpus"
+        },
+        "findings": [
+          {
+            "status": "valid",
+            "reason": "resolved",
+            "provenance": "retrieved_in_scope",
+            "provenance_reason": "retrieved",
+            "audit_ids": [
+              1
+            ],
+            "notes": [
+              "superseded_document"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
