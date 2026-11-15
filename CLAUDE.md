@@ -34,7 +34,7 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 # backend (Python 3.13 venv at backend/.venv, created with uv)
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2478 passed, 1 skipped (through Phase 2.2 milestone 4)
+PYTHONPATH=. .venv/bin/pytest -q                                   # 2552 passed, 1 skipped (through Phase 2.2 milestone 5; as root, 2 skipped)
 .venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
@@ -52,6 +52,8 @@ backend/.venv/bin/python scripts/evaluate_agent.py --output-dir <tmp>         # 
 backend/.venv/bin/python scripts/evaluate_rag.py --check --output-dir <tmp>   # retrieval benchmark gate
 backend/.venv/bin/python scripts/evaluate_citations.py                       # 45/45 citation fixtures; writes only with --output
 backend/.venv/bin/python scripts/evaluate_citations.py --version v2          # 40/40 synthetic provenance scenarios (scorer only)
+backend/.venv/bin/python scripts/preflight_ledger.py [--json]               # ledger preflight: config only, opens no database
+backend/.venv/bin/python scripts/preflight_ledger.py --inspect-database <isolated copy>  # read-only schema check
 ```
 
 ## Rules
@@ -75,7 +77,10 @@ backend/.venv/bin/python scripts/evaluate_citations.py --version v2          # 4
 - `CLOUDPILOT_MCP_OAUTH_CLIENT_SECRET` and `mcp_auth.db` are secrets too. Only token hashes are stored; never log tokens.
 - Cominty errors are surfaced as exception class names only; never echo provider bodies.
 
-## Current status (2026-11-14, `main` at `a945edd`)
+## Current status (2026-11-15, `main` at `06469b9`)
+
+Merged 2026-11-14/15: PRs #34–#37 (Phase 2.2 milestones 1–4, offline; item 9). Earlier records follow.
+
 
 Merged 2026-11-14: PR #31 (`449eddc`: ADR-7C-1, Phase 7C roadmap and evaluation plan, Phase 2.2 readiness) and
 PR #32 (`a945edd`: Task 1.1, Phase 7C A1, Phase 2.1). Verified on the merged tree: backend 2160 passed / 1 skipped on
@@ -113,14 +118,16 @@ D2, D2a, D2b in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` cover the offline poli
    `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`.
 8. Phase 2.1 (merged in #32): `app/citation_check.py` checks only that runbook citations in report text resolve against the
    index; `scripts/evaluate_citations.py` scores it on synthetic fixtures. Offline library only: not an MCP tool, not an
-   API route, no provenance (that is the Phase 2.2 ledger, not started). `docs/PHASE_2_1_CITATION_VALIDATION.md`.
+   API route, no provenance (that is Phase 2.2, item 9). `docs/PHASE_2_1_CITATION_VALIDATION.md`.
 9. Phase 2.2 (offline, ledger off by default): D5 and L1–L9 accepted 2026-11-14 for isolated offline development only
    (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). Milestones 1 (flag, guarded schema, reset; #34) and 2 (atomic
-   recording; #35) and 3 (read-only provenance, `app/citation_provenance.py`, validated stateful sessions only; #36)
-   are merged; milestone 4 (offline provenance evaluation v2: `app/citation_eval_v2.py`, runner
-   `evaluation/citation_provenance_v2.py`, `docs/PHASE_2_2_PROVENANCE_EVAL_V2.md`) is on its own PR. Its metrics score
-   the deterministic classifier on synthetic fixtures only, never an agent. Milestone 5 is not started. Enabling
-   `CLOUDPILOT_CITATION_LEDGER` on the operational database needs owner approval M1 (not granted).
+   recording; #35), 3 (read-only provenance, `app/citation_provenance.py`, validated stateful sessions only; #36) and
+   4 (offline provenance evaluation v2: `app/citation_eval_v2.py`, runner `evaluation/citation_provenance_v2.py`,
+   `docs/PHASE_2_2_PROVENANCE_EVAL_V2.md`; #37) are merged. Milestone 4 metrics score the deterministic classifier on
+   synthetic fixtures only, never an agent. Milestone 5 (offline ledger preflight `scripts/preflight_ledger.py`, M1/G1
+   request templates `docs/PHASE_2_2_GATE_REQUESTS.md`) is on its own PR; the preflight never reports activation as
+   authorized. Enabling `CLOUDPILOT_CITATION_LEDGER` on the operational database needs owner approval M1 (not granted);
+   restarting the operational servers is G1 (not granted), and G1 does not imply M1.
 
 Retrieval limits: BM25 with gate 0.35; held-out paraphrase R@5 is 0.1 (`docs/RAG_EVALUATION_RESULTS.md`). BGE and
 synonym results in `docs/PHASE_7A2_DEVELOPMENT_RESULTS.md` are development-only, not a held-out claim.
