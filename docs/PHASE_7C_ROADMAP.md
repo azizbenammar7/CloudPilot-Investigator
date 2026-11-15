@@ -1,6 +1,13 @@
 # Phase 7C roadmap: from a hardened MCP server to a bounded, verifiable Cominty evaluation
 
-**Status:** plan only. Nothing in sections 3–5 is implemented by this document. **G1–G5 are unapproved.**
+**Status:** plan only. Nothing in sections 3–5 is implemented by this document. **G1–G5, G1-H and M1 are unapproved.**
+**Reconciled 2026-11-15** with PRs #33–#39 (`main` at `12a710a`). Phase 2.2 milestones 1–5 are merged (offline, ledger
+off by default), and the independent release-readiness review is merged (`docs/PHASE_2_2_RELEASE_READINESS_REVIEW.md`).
+**Gate policy, 2026-11-15:** the owner accepted Option B as a design and documentation decision: security hardening is
+separated from agent-evaluation readiness. A narrowly scoped **G1-H** (security-hardening restart, ledger off) has its
+own prerequisites P1–P10 in `docs/PHASE_7C_G1H_SECURITY_GATE.md`. Item 8 is now attached to G3 and G4 (§2), not to
+G1-H.
+This decision approves no gate and permits no operational action.
 **Baseline:** `main` at `64f582dc39298f721b5f883178e1408d8a7a774b` (PR #29 squash-merged on 2026-11-05); status rows updated for `8380eef` (PR #30).
 **Reconciled 2026-11-14** with PR #32, since **merged** (PR #31 as `449eddc`, PR #32 as `a945edd`, 2026-11-14): Phase 7C A1 tool authorization, Task 1.1 dashboard audit privacy, and the Phase 2.1 offline citation checker.
 Owner decisions D2, D2a and D2b are recorded in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` §9.
@@ -22,19 +29,27 @@ unless the owner decides otherwise.
 | Legacy tool arguments encoded in new audit rows, forward-only (#27) | Merged; #27 closed after verification on `main` | PR #29 (`64f582d`), post-merge CI run 41978415730 |
 | `category: "null"` no longer becomes an unfiltered search (#24) | Merged; #24 closed after verification on `main` | PR #30 (`8380eef`), post-merge CI run 41995789453 |
 | Offline citation-reference checker (Phase 2.1; the identifier half of item 2) | **Implemented** (merged in PR #32); locally verified and CI green. Checks only that citations in report text resolve against the runbook index. 45/45 synthetic labelled fixtures measure the checker, not agent grounding. | PR #32: `backend/app/citation_check.py`, `scripts/evaluate_citations.py`, `docs/PHASE_2_1_CITATION_VALIDATION.md` |
-| Citation ledger (item 1) and session/run citation provenance (rest of item 2) | **Not implemented.** Branch `claude/phase-7c-citation-ledger` and its `docs/PHASE_7C_CITATION_LEDGER.md` were **not found** on `origin` (checked 2026-11-12 and 2026-11-14); nothing from them is claimed. | open decisions: `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md` |
-| OAuth least privilege (#25) | ADR **accepted** for the offline policy (D2, D2a, D2b; 2026-11-14). Option A **implemented** as Phase 7C A1 (merged in PR #32); locally verified and CI green. Not run by the operational server (G1). A knowledge client exists only programmatically; configuring one and the consent text are A2 (G5). | PR #32: `backend/app/tool_access.py`, `backend/tests/test_mcp_tool_authorization.py` (47 tests), `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`; ADR §10 |
-| PR #32 as a whole | Open draft; GitHub Actions green on `b1b6c9b` (runs 43581279930, 43581281455): Python tests, frontend build, browser tests, `pip-audit`, `npm audit`. Backend 2160 passed, 1 skipped on Python 3.12 and 3.13. | PR #32 |
-| Operational MCP server runs current `main` | **No** (G1). It predates #21/#22/#23/#27, so it serves neither `search_runbooks` nor the audit hardening. | read-only `ps` on 2026-11-05: `app.mcp_server` started 2026-10-28; the PRs merged 2026-11-04/05. No tunnel process was running. |
+| Citation ledger (item 1) and session/run citation provenance (rest of item 2) | **Implemented on `main` and verified offline; not deployed operationally; activation awaits owner approval M1.** Phase 2.2 milestones: flag, guarded schema and reset (PR #34, `95d63af`); atomic recording (PR #35, `c224ad8`); read-only provenance verifier (PR #36, `e547ee6`); offline provenance evaluation v2 (PR #37, `06469b9`); offline preflight and gate templates (PR #38, `0a9858e`). Clean-clone verified on Python 3.12 and 3.13 (PR #39). The ledger is **off by default**. No operational ledger rows exist, and no live run has provenance. Still open: run association (item 1.3), reviewer-UI surfacing (item 2). *Historical, 2026-11-12/14:* branch `claude/phase-7c-citation-ledger` was not found on `origin`; nothing from it is claimed. | `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`, `docs/PHASE_2_2_RELEASE_READINESS_REVIEW.md` |
+| OAuth least privilege (#25) | ADR **accepted** for the offline policy (D2, D2a, D2b; 2026-11-14). Option A **implemented** as Phase 7C A1 (merged in PR #32); locally verified and CI green. Not run by the operational server (G1-H). A knowledge client exists only programmatically; configuring one and the consent text are A2 (G5). | PR #32: `backend/app/tool_access.py`, `backend/tests/test_mcp_tool_authorization.py` (47 tests), `docs/PHASE_7C_A1_TOOL_AUTHORIZATION.md`; ADR §10 |
+| PR #32 as a whole | **Merged** 2026-11-14 as `a945edd`. *At review time (historical):* open draft; GitHub Actions green on `b1b6c9b` (runs 43581279930, 43581281455): Python tests, frontend build, browser tests, `pip-audit`, `npm audit`. Backend 2160 passed, 1 skipped on Python 3.12 and 3.13. | PR #32 |
+| Operational MCP server runs current `main` | **No, as last observed** (G1-H). It predated #21/#22/#23/#27, so it served neither `search_runbooks` nor the audit hardening. **Current operational state: UNVERIFIED** (not inspected since 2026-11-05; G1-H prerequisite P5). | read-only `ps` on 2026-11-05 (historical): `app.mcp_server` started 2026-10-28; the PRs merged 2026-11-04/05. No tunnel process was running then. |
 | Operational audit DB holds pre-#27 raw-JSON `tool_call` rows | **Expected by construction** (rows written before #27, including the 2026-10-23 TEST-UI session). The DB was not opened for this plan. | not migrated (owner decision, item 10) |
 | `/api/dashboard` returns the last 50 audit rows, `detail` included, without a token outside reviewer mode | **Yes on the running API** and on `main` before PR #32 (source). It is loopback **by deployment** (uvicorn `--host 127.0.0.1`), not enforced in code. **Fixed by Task 1.1 (merged in PR #32):** without a token the feed is `store.public_audit_summary()`, only `{id, at, actor, action}`; full rows need the admin token via `/api/audit`. The running API keeps the old behaviour until the owner restarts it. | `main`: `api.py:102-104, 123`, `store.py:336-337`. PR #32: `api.py` `dashboard`, `complete_audit`; `store.public_audit_summary`; `tests/test_dashboard_audit_privacy.py` |
 | `audit.run_id` / `audit.principal` exist | **Only in the reviewer / `empty`-scenario schema.** The base operational schema has no such columns. The association is a best-effort run window: any `tool_call` made while a run is `running` is attributed to it, whichever client made it. | `store.py:93-96, 123-138, 236-246` |
 | Cominty agent has called `search_runbooks` | **Not tested** | — |
-| Cominty refreshes the 1 h access token | **Not observed** | `docs/COMINTY_SETUP.md` |
+| Cominty refreshes the 1 h access token | **Not observed** (operationally unverified) | `docs/COMINTY_SETUP.md` |
+| Independent release-readiness review of `0a9858e` | **Merged** (PR #39, `12a710a`). 0 BLOCKER, 0 HIGH; findings R-1 to R-8. R-1 resolved at the design level by the Option B gate policy; R-2 and R-3 are open G1-H prerequisites (P3, P5) | `docs/PHASE_2_2_RELEASE_READINESS_REVIEW.md`, `docs/PHASE_7C_G1H_SECURITY_GATE.md` |
 
-Status vocabulary used below: **implemented** (code merged), **implemented, not merged** (code on an open PR with green
-CI), **locally verified** (tests on this machine or CI), **externally verified** (observed against Cominty), **not
-tested**. Offline verification never stands in for Cominty verification.
+Status vocabulary used below:
+- **implemented** / **implemented on `main`**: code merged.
+- **implemented, not merged**: code on an open PR with green CI.
+- **locally verified** / **verified offline**: tests on this machine or in CI, never against the operational servers.
+- **externally verified**: observed against Cominty.
+- **not deployed operationally**: merged, but the operational servers do not run it (that needs G1-H).
+- **awaiting owner approval**: needs a gate or decision that is not granted.
+- **not tested**.
+
+Offline verification never stands in for Cominty verification, and merging is never deployment.
 
 ### Verification boundaries (apply to every item below)
 
@@ -48,19 +63,24 @@ tested**. Offline verification never stands in for Cominty verification.
 - Cominty refreshing the 1 h MCP access token is **unverified**: it has not been observed in any run.
 - A second Cominty MCP connection with its own OAuth client, and Cominty requesting, receiving or refreshing any new
   scope or permission set, are **unverified**.
-- The operational MCP server is **not** running the latest merged code (row above). Restarting it is gate G1.
-- PR #32 is merged, but nothing in it (A1, Task 1.1, Phase 2.1) runs on the operational MCP server or API until G1.
+- As last observed, the operational MCP server was **not** running the latest merged code (row above); its current
+  state is unverified. Restarting it onto a reviewed hardened commit is gate **G1-H**
+  (`docs/PHASE_7C_G1H_SECURITY_GATE.md`). It is not approved.
+- PRs #32–#38 are merged, but nothing in them (A1, Task 1.1, Phase 2.1, the Phase 2.2 ledger code) runs on the
+  operational MCP server or API until G1-H. The ledger stays off even then, until M1.
 - Phase 2.1 validates citation **identifiers** only. Its fixture accuracy is a property of the checker on synthetic
   reports; it is not agent grounding accuracy, factual correctness or a hallucination rate.
-- No citation ledger and no agent-session citation provenance exist. A `valid` citation may have been copied from
-  anywhere; whether it was retrieved in a given MCP session or run cannot be determined today.
+- The citation ledger and the provenance verifier exist on `main` and are verified offline only (PRs #34–#39). No
+  operational ledger rows exist: the ledger is off by default, and activation is M1 (not approved). For any live
+  report, a `valid` citation may have been copied from anywhere; whether it was retrieved in a given MCP session or
+  run cannot be determined today. Provenance stays `unverifiable` until M1, plus a G3/G4 run with an active ledger.
 
 ## 2. Ordering and dependencies
 
 | Item | Depends on |
 | --- | --- |
 | (1) citation ledger (Phase 2.2) | #24 (PR #30) merged ✓; #27 merged ✓; PR #32 merged ✓ (Phase 2.1 checker, A1 client identity); D5 and L1–L9 accepted ✓ (offline, 2026-11-14; `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`); M1 not approved |
-| (2) citation verifier | identifier half: Phase 2.1 (implemented, merged in PR #32); provenance half: (1) |
+| (2) citation verifier | identifier half: Phase 2.1 (implemented, merged in PR #32); provenance half: (1) (verifier implemented offline in PR #36, evaluated in PR #37; live use needs M1) |
 | (3) sufficiency / abstention scoring | (2), (5) |
 | (4) tool-selection evaluation | (5), (6) |
 | (5) fresh synthetic fixtures | nothing (never the sealed holdout) |
@@ -69,7 +89,24 @@ tested**. Offline verification never stands in for Cominty verification.
 | (8) independent offline evaluation | (1)–(7), (9) |
 | (9) preflight (OAuth, MCP, permissions) | #25 ADR decision (D2 accepted 2026-11-14), PR #32 merged ✓, (7) |
 | (10) operational audit data | owner decision only |
-| Live evaluation | (8) green, then G1 → G5 (any #25 option; loopback verification) → re-G1 restart → G2 → G3 (connection experiment, no paid run) → G4 (paid, capped) |
+| **G1-H** (security-hardening restart, ledger off, loopback only) | P1–P10 of `docs/PHASE_7C_G1H_SECURITY_GATE.md`, all PASS for one target commit (including frozen dependencies, a separately approved read-only pre-check, a confirmed Cominty client identity, a backup and restore rehearsal, and no unresolved agent run); explicit owner approval. Grants nothing else. **Not** item 8 |
+| M1 (ledger activation) | A stable G1-H on the same commit; the session-digest policy decided; (9); `docs/PHASE_2_2_GATE_REQUESTS.md` M1 |
+| G5 (any #25 option; A2), then re-G1 restart | A stable G1-H; ADR D2/D2a/D2b; A2 reviewed; (9); a new restart request with P1–P10 re-established for the new commit; loopback verification |
+| G2 (public exposure) | A stable restart on the commit to be exposed; §4 blockers; (9); (10) decided; digest decision; admin-token strength verified |
+| G3 (connection experiment, no paid run) | **(8) green on the served commit**; G2; (9); its own approved ADR §5 experiment plan |
+| G4 (paid, capped) | **(8) green on the served commit**, meaning (1)–(7) and (9); D3 cost cap tested in code; G3 completed; explicit G4 approval |
+
+**Order is unchanged:** G1-H → G5 → re-G1 → G2 → G3 → G4, with M1 a separate decision at any point after a stable
+G1-H. **Changed on 2026-11-15 (owner decision, Option B; design only):**
+- Item 8 used to precede the first G1, and so, transitively, every later gate. It now precedes **G3 and G4**: the
+  gates that involve a Cominty agent.
+- The first restart is the narrowly scoped G1-H, with its own stricter prerequisites.
+- **Explicit consequence, not silent:** G5, re-G1 and G2 no longer inherit item 8 through the first G1. They keep every
+  requirement listed for them above, including item 9 (and, for G2, the §4 blockers). This consequence is part of the
+  Option B decision and is recorded for owner confirmation (`docs/PHASE_7C_G1H_SECURITY_GATE.md` §10).
+
+No gate was removed. Apart from that transitive item-8 change, no requirement of M1, G2, G3, G4 or G5 was relaxed.
+Every later restart needs its own approval, and human approval for write-capable MCP actions is unchanged.
 
 Everything up to item 8 is offline and needs no gate. Items 1, 7 and 9 change server or API code and go through normal
 PR review. Nothing below spends credits, restarts the operational server, opens a tunnel or changes OAuth.
@@ -78,8 +115,13 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 ### 1. Citation ledger, with an optional *verified* agent-run link
 
-- **Status:** **not implemented** (Phase 2.2). The design document cited earlier is on a branch that does not exist;
-  the open assumptions and the recommended design are in `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`.
+- **Status:**
+  - Tasks 1, 2 and 4 are **implemented on `main` and verified offline** as Phase 2.2 milestones 1–2 (PRs #34–#35), with
+    the read-only provenance reader, preflight and gate templates (PRs #36–#38).
+  - **Not deployed operationally.** The ledger is off by default, and enabling it is M1, which is not approved.
+  - **Task 3 (run association) is still open**, and it is an owner decision.
+  - Design and contract: `docs/PHASE_2_2_CITATION_LEDGER_READINESS.md`, `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`.
+  - *Historical:* the earlier design document was on a branch that does not exist.
 - **Depends on:** #24 merged ✓ (so audit metadata is exact); PR #32 merged ✓; D5 and L1–L9 accepted ✓ (offline,
   2026-11-14; `docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). Enabling it operationally is M1, not approved.
 - **Tasks:** (sketch only)
@@ -111,8 +153,12 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
       finding can carry the notes `quarantined_document` and `superseded_document`.
     - `CitationReport.summary()` holds counts only.
     - Offline evaluation: `scripts/evaluate_citations.py`, 45/45 synthetic fixtures (`docs/PHASE_2_1_CITATION_VALIDATION.md`).
-  - **Provenance: not implemented.** It needs item 1 to tell whether a `valid` citation was retrieved in the report's
-    scope.
+  - **Provenance: implemented on `main` and verified offline only.**
+    - `app/citation_provenance.py` (PR #36) tells, from the ledger, whether a `valid` citation was retrieved in the
+      report's scope.
+    - Offline evaluation v2 has 40/40 synthetic scenarios (PR #37). They score the deterministic classifier, not an
+      agent.
+    - Not deployed operationally. It has no live input until M1, and reviewer-UI surfacing is not implemented.
 - **Superseded design:** the earlier sketch, `classify_citations(report_text, run_id)` with the classes `grounded`,
   `foreign`, `fabricated`, `malformed` and `edited`, is **not** the implemented interface and must not be built as a
   second module named `citation_check`. Mapping onto Phase 2.1:
@@ -198,7 +244,13 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 - **Tasks:** one command that runs: backend suite; Safety 26/26; Agent Lab 13/13; RAG `--check`; Phase 2.1 citation
   fixtures (`scripts/evaluate_citations.py`, 45/45) and ledger-aware fixtures; abstention fixtures; tool-selection fixtures; fixture replay over loopback OAuth; reports byte-identical.
   A fresh-context reviewer re-runs it from a clean clone and signs off in the PR.
-- **Acceptance:** all green on the exact commit that G1 would serve; reviewer sign-off recorded.
+- **Acceptance:** all green on the exact commit served during G3 and G4 (the commit of the restart that precedes them);
+  reviewer sign-off recorded.
+- **Gate attachment (owner decision 2026-11-15, Option B):**
+  - Item 8 is a **G3 and G4** prerequisite, and it is not reduced.
+  - It is **not** a G1-H prerequisite. G1-H instead requires its own independent offline security verification (P2 in
+    `docs/PHASE_7C_G1H_SECURITY_GATE.md`).
+  - The PR #39 review is that verification for `0a9858e` only. It does not satisfy item 8.
 
 ### 9. Preflight checks for OAuth, MCP and permissions
 
@@ -210,7 +262,12 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
   `decide_proposal` absent; run cap and budget present; audit DB schema version; pre-#27 rows present → warning
   (item 10).
 - **Tests:** each check fails closed on a seeded misconfiguration.
-- **Acceptance:** preflight green is a precondition recorded in every gate request.
+- **Acceptance:** preflight green is a precondition recorded in every gate request **except G1-H**: M1, G5, every
+  re-G1, G2, G3 and G4. The G1-H exemption is the only change (owner decision 2026-11-15).
+- **Status:** **not implemented.** `scripts/preflight.py` is unchanged since the initial commit.
+  `scripts/preflight_ledger.py` (PR #38) covers ledger configuration and schema only, and it is not this item.
+- **For G1-H:** its own checks apply instead (P5, P8 and the post-restart verification in
+  `docs/PHASE_7C_G1H_SECURITY_GATE.md` §8).
 
 ### 10. Secure handling of existing operational audit data
 
@@ -227,30 +284,40 @@ PR review. Nothing below spends credits, restarts the operational server, opens 
 
 ## 4. Remaining blockers for public MCP exposure (G2)
 
-1. G1 not approved: the operational server does not run current `main` (no #22/#23/#27 hardening live).
+1. G1-H not approved: as last observed, the operational server did not run current `main` (no #22/#23/#27 hardening
+   live); current state unverified. G2 needs a stable restart on the commit to be exposed.
 2. Pre-#27 raw-JSON rows in the live audit table (owner decision, item 10). Their exposure via the unauthenticated
-   `/api/dashboard` feed (loopback today) is fixed by Task 1.1 (merged in PR #32), which is not running until G1; the rows
+   `/api/dashboard` feed (loopback today) is fixed by Task 1.1 (merged in PR #32), which is not running until G1-H; the rows
    themselves stay in the database.
 3. Unkeyed `h:` handle vs HMAC vs drop — owner decision (#27 residual).
 4. ~~#24~~ resolved by PR #30 (`8380eef`).
 5. #25: on the operational server, any token can still call write-capable tools (approval still enforced). A1
-   (merged in PR #32) adds per-client least privilege. It needs a G1 restart and, for a knowledge
+   (merged in PR #32) adds per-client least privilege. It needs a G1-H restart and, for a knowledge
    client, A2 under G5.
 6. Token refresh by Cominty never observed; a mid-window refresh failure is a stop condition.
 7. ~~Stale tool counts and status~~ in `docs/COMINTY_SETUP.md` and `CLAUDE.md`: corrected on PR #32 (`e6cea8d`, and
    `b1b6c9b` for the test count). They now say 11 tools and 2160 passed, 1 skipped. Merged in PR #32.
-8. No citation ledger and no session or run citation provenance (Phase 2.2, item 1).
+8. Citation ledger and provenance implemented and verified offline (Phase 2.2, PRs #34–#38), but not active
+   operationally (M1 not approved), so there is no session or run citation provenance for live runs.
+9. Item 9 (OAuth/MCP/permissions preflight) not implemented.
+10. Admin-token strength not verified; consent attempts are limited per request, not globally (review R-6).
+11. A tunnel or public endpoint is never assumed absent: its state must be observed and recorded, and any exposure is
+    G2 alone.
 
 ## 5. Exact next milestone toward a real Cominty agent evaluation
 
 **Milestone 7C-1 "offline-ready":**
 - #24 merged ✓.
 - PR #32 merged ✓: A1, Task 1.1 and Phase 2.1.
-- Citation ledger (1) and provenance-aware verification (2) merged with fixtures.
+- Citation ledger (1) and provenance-aware verification (2) merged with fixtures ✓ (offline, PRs #34–#38; run
+  association 1.3 and reviewer-UI surfacing still open).
 - Fresh fixtures (5) hash-locked.
 - Preflight (9) extended.
 - Offline evaluation (8) green on one commit.
 - Owner decisions recorded: D2 ✓ (with D2a and D2b, 2026-11-14), D3 (cost), D5 ✓ and L1–L9 ✓ (ledger design, offline), M1 (not approved), the
   run-association choice (item 1.3) and item 10. Exit criterion: a single commit
-SHA for which every offline check is green and a gate request for G1 can be filed. Paid runs (G4) come only after
-G1 → G5 → G1 → G2 → G3, including the ADR §5 connection experiment.
+SHA for which every offline check is green and gate requests for **G3 and then G4** can be filed. Paid runs (G4) come only after
+G1-H → G5 → re-G1 → G2 → G3, including the ADR §5 connection experiment, and only with an explicit G4 approval.
+
+A **G1-H** request does not wait for this milestone. It has its own prerequisites P1–P10
+(`docs/PHASE_7C_G1H_SECURITY_GATE.md`). Meeting them approves nothing: G1-H still needs explicit owner approval.

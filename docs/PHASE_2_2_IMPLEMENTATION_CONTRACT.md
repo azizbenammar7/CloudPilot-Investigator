@@ -1,8 +1,8 @@
 # Phase 2.2 offline implementation contract: transactional citation ledger
 
 **Status:** the offline design is **accepted** (owner decisions D5 and L1–L9, 2026-11-14) for planning and isolated
-offline development only. Milestones 1–4 are implemented and merged (PRs #34–#37, 2026-11-14/15); milestone 5 (offline
-preflight and gate-request templates, §6.5) is on its own PR. Nothing is enabled or deployed operationally.
+offline development only. Milestones 1–5 are implemented and merged (PRs #34–#38, 2026-11-14/15) and verified offline
+(PR #39). Nothing is enabled or deployed operationally. Gate policy since 2026-11-15: `docs/PHASE_7C_G1H_SECURITY_GATE.md`.
 **Baseline when this contract was written:** `main` at `a945edd`: Phase 7C A1 tool authorization and the Phase 2.1
 citation checker were merged.
 **Not approved:**
