@@ -1,8 +1,10 @@
 # Phase 2.2 offline implementation contract: transactional citation ledger
 
 **Status:** the offline design is **accepted** (owner decisions D5 and L1–L9, 2026-11-14) for planning and isolated
-offline development only. **Not implemented.**
-**Baseline:** `main` at `a945edd`: Phase 7C A1 tool authorization and the Phase 2.1 citation checker are merged.
+offline development only. Milestones 1–4 are implemented and merged (PRs #34–#37, 2026-11-14/15); milestone 5 (offline
+preflight and gate-request templates, §6.5) is on its own PR. Nothing is enabled or deployed operationally.
+**Baseline when this contract was written:** `main` at `a945edd`: Phase 7C A1 tool authorization and the Phase 2.1
+citation checker were merged.
 **Not approved:**
 - **M1:** enabling the ledger against the operational database;
 - G1–G5, any server restart, deployment, OAuth or tunnel change, or Cominty call.
@@ -294,6 +296,38 @@ rate, semantic support or real-agent grounding.
 
 **No defect found in milestone 3:** every hand-written label agreed with the production verifier.
 
+### 6.5 Milestone 5 implementation notes (offline preflight and gate-request templates)
+
+**Why a separate script.** `scripts/preflight.py` runs at import time:
+- it reads `.env`;
+- it calls the local API and MCP server over HTTP;
+- it can probe the public tunnel;
+- it runs `pgrep` and `ps`;
+- it reads `mcp_auth.db`.
+
+None of that can be made offline without changing its behaviour. So it is left byte-identical (a test pins its hash),
+and `scripts/preflight_ledger.py` never imports or runs it.
+
+**What `scripts/preflight_ledger.py` checks:**
+- **Configuration only (the default):**
+  - the commit, read from `.git` without a subprocess;
+  - the flag: disabled, enabled or invalid;
+  - whether an explicit `CLOUDPILOT_DB_PATH` is set, and whether that file exists (a `stat` only);
+  - reviewer-mode conflicts;
+  - agreement with `store.ledger_enabled()` itself.
+- **Database inspection (`--inspect-database PATH`):**
+  - opens SQLite with `mode=ro` and `PRAGMA query_only=ON` (only `PRAGMA` and `SELECT`);
+  - refuses files named `cloudpilot.db` or `mcp_auth.db` without opening them;
+  - runs `quick_check`;
+  - checks the audit table, both ledger tables, columns and full definitions against `store._LEDGER_SCHEMA`, foreign
+    keys, row counts and the reviewer marker;
+  - proves the file and its journal siblings are unchanged afterwards.
+- **Output:** `PASS`, `WARN`, `BLOCKED` or `UNVERIFIABLE` per check, plus an offline-readiness aggregate.
+  `operational_approval` is always `BLOCKED` / `owner_approval_required`, with `activation_authorized: false`. The tool
+  never infers approval from the environment or the database.
+- **Docs:** `docs/PHASE_2_2_LEDGER_PREFLIGHT.md`. The M1 and G1 request templates are in
+  `docs/PHASE_2_2_GATE_REQUESTS.md`. They are templates, and neither is approved.
+
 ## 7. Invariants (each has a test)
 
 1. **I1:** with the ledger enabled, no packet leaves without its audit row and complete ledger rows, all in one
@@ -323,8 +357,9 @@ rate, semantic support or real-agent grounding.
 4. **Offline evaluation v2:** `backend/evaluation/citation/fixtures_v2.json` (synthetic reports plus synthetic ledger
    snapshots) and an extended `scripts/evaluate_citations.py`. v1 stays byte-identical. The metrics describe the
    scorer, not agent grounding.
-5. **Preflight and gate text:** `scripts/preflight.py` reports the flag state and whether ledger tables exist. Draft
-   the M1 and G1 request text. Nothing is enabled operationally.
+5. **Preflight and gate text:** a preflight reports the flag state and whether ledger tables exist. Draft the M1 and
+   G1 request text. Nothing is enabled operationally. Implemented as the separate `scripts/preflight_ledger.py`, not
+   in `scripts/preflight.py` (§6.5).
 
 ### Milestone 1 in detail
 

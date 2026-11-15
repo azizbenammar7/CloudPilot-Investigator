@@ -4,7 +4,8 @@
 > hallucination rate, semantic support or real-agent grounding.
 
 **Status:** offline only. The citation ledger stays off by default; owner approval M1 and gates G1–G5 are not granted.
-No Cominty call, operational database, server restart or feature flag was used. Milestone 5 is not started.
+No Cominty call, operational database, server restart or feature flag was used. This document covers milestone 4
+only; the preflight is milestone 5 (`docs/PHASE_2_2_LEDGER_PREFLIGHT.md`).
 
 ## Question answered
 
