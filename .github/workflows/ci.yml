@@ -9,9 +9,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: pip install -r backend/requirements-dev.txt
+      # Frozen, hash-checked, wheels-only install (docs/PYTHON_DEPENDENCY_LOCK.md); never an unconstrained resolve.
+      - name: Install locked Python dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements-bootstrap.lock.txt
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements-dev.lock.txt
+      - name: Verify lock files and the installed environment
+        run: |
+          python scripts/verify_python_env.py check-locks
+          python scripts/verify_python_env.py installed --lock backend/requirements-dev.lock.txt
       - name: Test deterministic sandbox
-        run: cd backend && PYTHONPATH=. pytest -q
+        run: cd backend && CLOUDPILOT_REQUIRE_LOCKED_ENV=1 PYTHONPATH=. pytest -q
       - name: Run offline safety evaluation (100% regression threshold)
         run: python scripts/evaluate_safety.py --minimum-pass-rate 100
       - name: Run incident evaluation lab (offline)
@@ -23,9 +31,46 @@ jobs:
       - name: Check installed Python dependencies
         run: python -m pip check
       - name: Audit Python dependencies
+        # pip-audit runs from its own hash-locked venv, so it never changes the environment under test.
         run: |
-          python -m pip install pip-audit==2.10.1
-          pip-audit
+          python -m venv "$RUNNER_TEMP/audit-venv"
+          AUDIT_PY="$RUNNER_TEMP/audit-venv/bin/python"
+          "$AUDIT_PY" -m pip install --require-hashes --only-binary :all: -r backend/requirements-bootstrap.lock.txt
+          "$AUDIT_PY" -m pip install --require-hashes --only-binary :all: -r backend/requirements-audit.lock.txt
+          "$AUDIT_PY" scripts/verify_python_env.py installed --lock backend/requirements-audit.lock.txt
+          for lock in requirements.lock.txt requirements-dev.lock.txt requirements-audit.lock.txt requirements-bootstrap.lock.txt; do
+            "$AUDIT_PY" -m pip_audit --progress-spinner off --disable-pip --require-hashes -r "backend/$lock"
+          done
+          "$AUDIT_PY" -m pip_audit --progress-spinner off --path "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          "$AUDIT_PY" -m pip_audit --progress-spinner off --path "$("$AUDIT_PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+  python-lock:
+    # Runtime lock alone (what G1-H would install) on both supported interpreters, then the full suite on 3.13.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '${{ matrix.python }}'}
+      - name: Install the runtime lock only
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements-bootstrap.lock.txt
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements.lock.txt
+      - name: Verify the runtime environment (offline, synthetic settings)
+        run: |
+          python scripts/verify_python_env.py check-locks
+          python scripts/verify_python_env.py installed --lock backend/requirements.lock.txt
+          python -m pip check
+          python scripts/verify_python_env.py smoke-mcp
+      - name: Add the development lock and run the backend suite
+        if: matrix.python == '3.13'
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements-dev.lock.txt
+          python scripts/verify_python_env.py installed --lock backend/requirements-dev.lock.txt
+          python -m pip check
+          cd backend && CLOUDPILOT_REQUIRE_LOCKED_ENV=1 PYTHONPATH=. pytest -q
   frontend-build:
     runs-on: ubuntu-24.04
     steps:
@@ -59,7 +104,11 @@ jobs:
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: pip install -r backend/requirements-dev.txt
+      - name: Install locked Python dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements-bootstrap.lock.txt
+          python -m pip install --require-hashes --only-binary :all: -r backend/requirements-dev.lock.txt
+          python scripts/verify_python_env.py installed --lock backend/requirements-dev.lock.txt
       - run: cd frontend && npm ci
       - name: Build and test local-only trace explorer
         run: cd frontend && npm run test:explorer-browser

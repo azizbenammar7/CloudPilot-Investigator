@@ -220,7 +220,8 @@ def test_the_application_never_imports_the_neural_runtime_or_the_evaluation_code
         assert not [name for name in _imports(path) if name.split(".")[0] in banned], path.name
 
 
-@pytest.mark.parametrize("name", ["requirements.txt", "requirements-dev.txt"])
+@pytest.mark.parametrize("name", ["requirements.txt", "requirements-dev.txt", "requirements.lock.txt",
+                                  "requirements-dev.lock.txt"])
 def test_production_requirements_stay_free_of_the_neural_runtime(name):
     text = (BACKEND / name).read_text(encoding="utf-8").lower()
     assert not any(package in text for package in ("onnxruntime", "numpy", "tokenizers"))

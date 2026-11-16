@@ -1,0 +1,3 @@
+# CI-only tool, installed into its own virtual environment, never into the application environment.
+# Lock: requirements-audit.lock.txt (see docs/PYTHON_DEPENDENCY_LOCK.md).
+pip-audit==2.10.1

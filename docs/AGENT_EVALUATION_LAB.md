@@ -45,7 +45,8 @@ The lab runs in normal mode and creates one disposable SQLite file per fixture. 
 
 ## Run and inspect
 
-Use Python 3.12 or 3.13 with `backend/requirements-dev.txt` installed in an isolated environment. From the repository root:
+Use Python 3.12 or 3.13 with `backend/requirements-dev.lock.txt` installed in an isolated environment (hash-pinned;
+`docs/PYTHON_DEPENDENCY_LOCK.md`). From the repository root:
 
 ```bash
 python scripts/evaluate_agent.py --output-dir /tmp/cloudpilot-agent-eval

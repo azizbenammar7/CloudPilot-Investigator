@@ -97,8 +97,10 @@ human approval for write-capable MCP actions is unchanged by G1-H.
   - `backend/requirements.txt` changed since `ba81a15`: `mcp==2.3.0` is pinned (was `>=2,<3`), and
     `opentelemetry-sdk>=1.40,<2` was added. The served MCP server refuses to start on any `mcp` version other than the
     reviewed one.
-  - Install into a **new** venv from the reviewed frozen dependency set (P3), never in place. `pip check` must be
-    clean. Keep the old venv and record its `pip freeze` (P4).
+  - Install into a **new** venv from the reviewed frozen dependency set (P3), never in place: the bootstrap lock, then
+    `backend/requirements.lock.txt`, both with `--require-hashes --only-binary :all:`. `check-locks`, `installed`,
+    `pip check`, `smoke-mcp` and `pip-audit` must pass (`docs/PYTHON_DEPENDENCY_LOCK.md` §4). Keep the old venv, and
+    record its `pip freeze --all`, its fingerprint and the manifest diff (P4, `docs/PHASE_7C_G1H_PYTHON_ENVIRONMENT.md`).
 - **Configuration.** No new required variable outside reviewer mode. `CLOUDPILOT_CORS_ORIGINS` is optional (default
   localhost:5173). `CLOUDPILOT_DB_PATH` must resolve to the same absolute file for both processes (P5).
 
@@ -125,7 +127,8 @@ human approval for write-capable MCP actions is unchanged by G1-H.
 - **Rollback triggers and procedure:** `docs/PHASE_7C_G1H_SECURITY_GATE.md` §9.
   1. Stop both processes.
   2. Check out the recorded previous commit.
-  3. Start from the **preserved previous venv** (P4), not a reinstall of unpinned requirements.
+  3. Start from the **preserved previous venv** (P4), not a reinstall of unpinned requirements
+     (`docs/PHASE_7C_G1H_PYTHON_ENVIRONMENT.md` §7).
   4. Restart with the same `.env`.
 - **Rollback and data.** No schema change is expected from G1-H, so rollback needs no data restore. A restore from
   the backup discards later rows and needs explicit owner confirmation at the time.
