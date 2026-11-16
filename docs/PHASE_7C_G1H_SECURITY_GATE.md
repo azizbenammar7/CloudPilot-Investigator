@@ -101,8 +101,8 @@ is cited where it exists.
 | --- | --- | --- | --- | --- |
 | P1 | Exact reviewed target commit, with clean offline security checks | Full 40-hex SHA on `main`. Either P2 ran on exactly that SHA, or `git diff --stat <P2-verified SHA> <target>` shows documentation-only changes (`*.md` and `docs/` only). After the restart, `scripts/preflight_ledger.py --expect-commit <full SHA>` reports `matches_expected` | **UNVERIFIED** | Candidate `0a9858e` verified (review §1, §4). The final target is not fixed: P3 will add dependency metadata, a non-documentation change, so the target will move |
 | P2 | Independent backend, MCP authorization, approval, audit-privacy and regression verification | A clean-clone run on the target by someone other than the change author: full backend suite on Python 3.12 and 3.13; the OAuth/authorization, approval/rollback, audit-privacy, ledger and reviewer-mode groups; Safety 26/26; Agent Lab 13/13; RAG `--check`; citation v1 and v2; frontend tests and builds; `pip-audit` and `npm audit`; GitHub Actions green | **UNVERIFIED** | PASS precedent at `0a9858e`: review §4–§5, PR #39 CI 6/6. It must be re-run on the final target (see P1) |
-| P3 | Reproducibly frozen dependencies matching the tested environment | A reviewed constraints or lock file with exact versions (hashes preferred), generated from the verified environment; CI installs with it; a clean install from it reproduces P2 | **BLOCKED** | Review R-2: only `cominty-sdk` and `mcp` are exact; no lock file exists |
-| P4 | Side-by-side environment; previous runtime preserved for rollback | A documented procedure: build the new venv beside the running one, never in place; record the running commit and the old venv's `pip freeze`; keep the old venv intact; rehearse the rollback steps (§9) | **BLOCKED** | Needs P3. No rehearsal procedure is recorded (review R-2, R-8) |
+| P3 | Reproducibly frozen dependencies matching the tested environment | A reviewed constraints or lock file with exact versions (hashes preferred), generated from the verified environment; CI installs with it; a clean install from it reproduces P2 | **UNVERIFIED** | *2026-11-16:* hash-pinned runtime, development, audit-tool and bootstrap locks, offline verifier and CI install steps proposed on branch `feat/g1h-python-dependency-lock` (draft PR, not merged). The tested 48-package set is reproduced exactly, and a clean install on Python 3.12 and 3.13 re-ran the P2 suites (`docs/PYTHON_DEPENDENCY_LOCK.md` §2, §5). PASS needs owner review, merge and green CI on `main`. The lock is not yet known to fit the operational platform (§3 of that document; P5). *Earlier, at `12a710a`:* BLOCKED, review R-2: only `cominty-sdk` and `mcp` were exact |
+| P4 | Side-by-side environment; previous runtime preserved for rollback | A documented procedure: build the new venv beside the running one, never in place; record the running commit and the old venv's `pip freeze`; keep the old venv intact; rehearse the rollback steps (§9) | **UNVERIFIED** | *2026-11-16:* the procedure is written in `docs/PHASE_7C_G1H_PYTHON_ENVIRONMENT.md` (same draft PR, pending review) and rehearsed offline on disposable venvs only (§9 of that document). Still missing: the G1-H.0 record of the running commit, the old venv's manifest and fingerprint, and the operational platform. *Earlier, at `12a710a`:* BLOCKED, no procedure recorded (review R-2, R-8) |
 | P5 | Separately approved read-only verification of current operational versions and configuration | A G1-H.0 pre-check (§7), approved on its own, recording: process start times and checkout HEAD; the old venv's `mcp` and key package versions; `.env` key **names** only; `CLOUDPILOT_DB_PATH` absolute and identical for both processes; DCR off; reviewer mode off; tunnel and public-endpoint state; no `reviewer_sessions` table in a backup copy | **UNVERIFIED** | Review R-3. Last observation 2026-11-05 (historical, `docs/PHASE_7C_ROADMAP.md` §1). G1-H.0 not approved |
 | P6 | Cominty uses the configured operator OAuth client | The owner confirms in Cominty's connection settings that the client id equals `CLOUDPILOT_MCP_OAUTH_CLIENT_ID`, and records **yes or no**, never the value. Optional corroboration from a backup copy of `mcp_auth.db` (§7): grants exist for that client and no dynamically registered clients exist | **UNVERIFIED** | Review §9 and §6.3 item 15. **NO-GO while unknown** (§6.1) |
 | P7 | Verified backup and restoration rehearsal, using copies only | SQLite `.backup` copies of `cloudpilot.db` and `mcp_auth.db` with SHA-256 sums, stored with the originals' access restrictions. Restore rehearsed into an isolated directory, never over the operational files. The renamed copy inspected with `scripts/preflight_ledger.py --inspect-database`: integrity `ok`, `audit_table present`, `ledger_tables absent` | **BLOCKED** | Procedure in `docs/PHASE_2_2_GATE_REQUESTS.md` M1.3. Not performed; needs G1-H.0 |
@@ -112,6 +112,10 @@ is cited where it exists.
 
 **Summary at `12a710a`:** 0 PASS, 4 BLOCKED (P3, P4, P7, P10), 6 UNVERIFIED (P1, P2, P5, P6, P8, P9). **G1-H cannot be
 requested yet.**
+
+**Update 2026-11-16 (branch `feat/g1h-python-dependency-lock`, draft PR, not merged):** 0 PASS, 2 BLOCKED (P7, P10),
+8 UNVERIFIED (P1–P6, P8, P9). P3 and P4 move from BLOCKED to UNVERIFIED: their artifacts exist, but they wait on
+review, merge and the G1-H.0 record. **G1-H still cannot be requested.**
 
 ### 6.1 NO-GO rules
 
@@ -210,7 +214,8 @@ Nothing below is weakened or removed. Each gate still needs its own request and 
 - Before this decision, item 8 preceded the first G1, and so every later gate. It now precedes G3 and G4 only.
 - G5, re-G1 and G2 therefore no longer inherit item 8. They keep every requirement in the table above, including item
   9 and, for G2, the roadmap §4 blockers.
-- This is the only relaxation besides G1-H itself. It is recorded for owner confirmation (§12).
+- This is the only relaxation besides G1-H itself. The owner **confirmed** it on 2026-11-16 as a gate-design decision
+  (§12 item 6). The confirmation approves no gate and no operational action.
 
 **Standing facts:**
 - **Token refresh by Cominty remains operationally unverified.** It has never been observed. A refresh failure during
@@ -237,12 +242,15 @@ The memo was verified against the roadmap and the review before it was preserved
 
 ## 12. Open owner decisions
 
-1. Approve, or not, a dependency-freezing PR for P3. It changes dependency metadata and CI install steps, not
+1. *(Done 2026-11-16: the owner approved preparing it as a draft PR; merging it is a separate decision.)* Approve, or
+   not, a dependency-freezing PR for P3. It changes dependency metadata and CI install steps, not
    application code.
 2. Approve, or not, the G1-H.0 read-only pre-check (§7), and say who performs it.
 3. Confirm the Cominty client identity (P6).
 4. Confirm the tunnel and public-endpoint state, or commission the risk assessment (§6.1 rule 3).
 5. Approve the §8 OAuth verification action, and decide whether its grant is revoked afterwards.
-6. Confirm the transitive change in §10: item 8 now precedes G3 and G4, not G5, re-G1 or G2.
+6. *(Confirmed by the owner 2026-11-16, gate design only; no operational approval.)* Confirm the transitive change in
+   §10: item 8 now precedes G3 and G4, not G5, re-G1 or G2. G1-H requires P1–P10 instead. G5, re-G1 and G2 keep
+   their own requirements, including item 9. Nothing is removed from the G3/G4 evaluation requirements.
 7. Unchanged from earlier: the session-digest policy (before M1 and G2), item 10 pre-#27 rows (before G2), D3 cost cap
    (before G4), and admin-token strength (before G2).

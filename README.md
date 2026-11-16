@@ -115,7 +115,8 @@ Use Python 3.12 or 3.13 and Node.js 22. Work in a private local checkout; copy `
 
 ```bash
 python3 -m venv backend/.venv
-backend/.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+backend/.venv/bin/python -m pip install --require-hashes --only-binary :all: -r backend/requirements-bootstrap.lock.txt
+backend/.venv/bin/python -m pip install --require-hashes --only-binary :all: -r backend/requirements-dev.lock.txt
 cd frontend && npm ci
 ```
 

@@ -31,10 +31,12 @@ backend/app/mcp_server.py  MCPServer (mcp 2.3) streamable HTTP 127.0.0.1:8001/mc
 ## Commands
 
 ```bash
-# backend (Python 3.13 venv at backend/.venv, created with uv)
+# backend (Python 3.12 or 3.13 venv at backend/.venv). Install only from the hash-pinned locks (docs/PYTHON_DEPENDENCY_LOCK.md)
 cd backend
-uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-PYTHONPATH=. .venv/bin/pytest -q                                   # 2552 passed, 1 skipped (through Phase 2.2 milestone 5; as root, 2 skipped)
+python3.13 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements-bootstrap.lock.txt
+.venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements-dev.lock.txt
+.venv/bin/python ../scripts/verify_python_env.py check-locks && .venv/bin/python ../scripts/verify_python_env.py installed --lock requirements-dev.lock.txt
+CLOUDPILOT_REQUIRE_LOCKED_ENV=1 PYTHONPATH=. .venv/bin/pytest -q   # 2577 passed, 1 skipped (as root: 2576 / 2); without the variable, +1 skip
 .venv/bin/uvicorn app.api:app --reload --host 127.0.0.1 --port 8000 --env-file ../.env
 .venv/bin/python -m app.mcp_server --env-file ../.env              # MCP on 127.0.0.1:8001/mcp, OAuth required
 
@@ -54,6 +56,8 @@ backend/.venv/bin/python scripts/evaluate_citations.py                       # 4
 backend/.venv/bin/python scripts/evaluate_citations.py --version v2          # 40/40 synthetic provenance scenarios (scorer only)
 backend/.venv/bin/python scripts/preflight_ledger.py [--json]               # ledger preflight: config only, opens no database
 backend/.venv/bin/python scripts/preflight_ledger.py --inspect-database <isolated copy>  # read-only schema check
+backend/.venv/bin/python scripts/verify_python_env.py smoke-mcp            # served MCP app on synthetic settings, offline
+scripts/lock_python_deps.sh [--check]     # regenerate / re-resolve the locks (uv 0.11.32, index access); never hand-edit *.lock.txt
 ```
 
 ## Rules
@@ -87,7 +91,14 @@ follow.
 - Security hardening is separated from agent-evaluation readiness.
 - The first restart is **G1-H**: security-hardening restart, loopback only, ledger off. It has prerequisites P1–P10,
   each PASS / BLOCKED / UNVERIFIED with evidence (`docs/PHASE_7C_G1H_SECURITY_GATE.md`).
-- At `12a710a`: 0 PASS, 4 BLOCKED, 6 UNVERIFIED, so G1-H cannot be requested yet.
+- At `12a710a`: 0 PASS, 4 BLOCKED, 6 UNVERIFIED, so G1-H cannot be requested yet. The owner confirmed the transitive
+  item-8 change on 2026-11-16 (gate design only). PR #40 merged as `831f5f7`.
+- R-2 (2026-11-16, draft PR from `feat/g1h-python-dependency-lock`, **not merged**): hash-pinned locks in `backend/`
+  (runtime 43 / development 48 packages on Linux/macOS CPython 3.12 and 3.13, equal to the tested set), plus the
+  verifier `scripts/verify_python_env.py`, CI installs from the locks, and the G1-H venv procedure
+  `docs/PHASE_7C_G1H_PYTHON_ENVIRONMENT.md`. P3 and P4 are now UNVERIFIED (0 PASS, 2 BLOCKED, 8 UNVERIFIED).
+  Dependency rules: never `pip install -r requirements*.txt` unconstrained; change an input, run
+  `scripts/lock_python_deps.sh`, and review the lock diff. `mcp`/`mcp-types` 2.3.0 and `cominty-sdk` 1.1.0 stay exact.
 - Roadmap item 8 is a G3 and G4 prerequisite.
 - **No gate is approved** (G1-H, G1–G5, M1). G1-H authorizes no tunnel, ledger, Cominty call, OAuth change or paid
   run, and the requirements of M1 and G2–G5 are unchanged.

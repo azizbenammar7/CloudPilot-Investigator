@@ -1,0 +1,3 @@
+# Installer bootstrap: upgrade the venv's bundled pip (ensurepip can ship an outdated, vulnerable pip) before
+# installing an application lock. Lock: requirements-bootstrap.lock.txt (docs/PYTHON_DEPENDENCY_LOCK.md).
+pip==26.3

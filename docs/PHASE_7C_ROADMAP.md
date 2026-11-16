@@ -103,7 +103,8 @@ G1-H. **Changed on 2026-11-15 (owner decision, Option B; design only):**
 - The first restart is the narrowly scoped G1-H, with its own stricter prerequisites.
 - **Explicit consequence, not silent:** G5, re-G1 and G2 no longer inherit item 8 through the first G1. They keep every
   requirement listed for them above, including item 9 (and, for G2, the §4 blockers). This consequence is part of the
-  Option B decision and is recorded for owner confirmation (`docs/PHASE_7C_G1H_SECURITY_GATE.md` §10).
+  Option B decision. The owner confirmed it on 2026-11-16, as a gate-design decision only
+  (`docs/PHASE_7C_G1H_SECURITY_GATE.md` §10, §12).
 
 No gate was removed. Apart from that transitive item-8 change, no requirement of M1, G2, G3, G4 or G5 was relaxed.
 Every later restart needs its own approval, and human approval for write-capable MCP actions is unchanged.
