@@ -77,9 +77,20 @@ backend/.venv/bin/python scripts/preflight_ledger.py --inspect-database <isolate
 - `CLOUDPILOT_MCP_OAUTH_CLIENT_SECRET` and `mcp_auth.db` are secrets too. Only token hashes are stored; never log tokens.
 - Cominty errors are surfaced as exception class names only; never echo provider bodies.
 
-## Current status (2026-11-15, `main` at `06469b9`)
+## Current status (2026-11-15, `main` at `12a710a`)
 
-Merged 2026-11-14/15: PRs #34–#37 (Phase 2.2 milestones 1–4, offline; item 9). Earlier records follow.
+Merged 2026-11-14/15: PRs #34–#38 (Phase 2.2 milestones 1–5, offline; item 9) and PR #39 (independent clean-clone
+release-readiness review of `0a9858e`: 0 BLOCKER, 0 HIGH; `docs/PHASE_2_2_RELEASE_READINESS_REVIEW.md`). Earlier records
+follow.
+
+**Gate policy (owner decision 2026-11-15, Option B; design and documentation only):**
+- Security hardening is separated from agent-evaluation readiness.
+- The first restart is **G1-H**: security-hardening restart, loopback only, ledger off. It has prerequisites P1–P10,
+  each PASS / BLOCKED / UNVERIFIED with evidence (`docs/PHASE_7C_G1H_SECURITY_GATE.md`).
+- At `12a710a`: 0 PASS, 4 BLOCKED, 6 UNVERIFIED, so G1-H cannot be requested yet.
+- Roadmap item 8 is a G3 and G4 prerequisite.
+- **No gate is approved** (G1-H, G1–G5, M1). G1-H authorizes no tunnel, ledger, Cominty call, OAuth change or paid
+  run, and the requirements of M1 and G2–G5 are unchanged.
 
 
 Merged 2026-11-14: PR #31 (`449eddc`: ADR-7C-1, Phase 7C roadmap and evaluation plan, Phase 2.2 readiness) and
@@ -100,8 +111,9 @@ Externally verified with real Cominty runs (sanitized evidence in `docs/evidence
 
 Not verified / blocked on the owner (gates G1–G5 in `docs/PHASE_7C_ROADMAP.md`; none approved. Owner decisions
 D2, D2a, D2b in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` cover the offline policy only):
-1. The operational MCP server was started 2026-10-28 and predates PRs #21/#26/#28/#29/#30: it does not serve
-   `search_runbooks` or the audit hardening. Restarting it is G1.
+1. The operational MCP server was observed (2026-11-05) as started 2026-10-28, predating PRs #21/#26/#28/#29/#30: it
+   did not serve `search_runbooks` or the audit hardening. Its current state is unverified. Restarting it is G1-H
+   (`docs/PHASE_7C_G1H_SECURITY_GATE.md`), not approved.
 2. No Cominty agent has called `search_runbooks`. Any "RAG-powered agent" claim needs G1→G3 and a capped G4 run.
 3. Least privilege (#25): ADR option A is implemented as Phase 7C A1 (merged, #32) (`app/tool_access.py`,
    `tests/test_mcp_tool_authorization.py`): per-client tool lists on tools/list, tools/call and schema lookup, default
@@ -123,11 +135,13 @@ D2, D2a, D2b in `docs/ADR_7C_1_MCP_TOOL_AUTHORIZATION.md` cover the offline poli
    (`docs/PHASE_2_2_IMPLEMENTATION_CONTRACT.md`). Milestones 1 (flag, guarded schema, reset; #34) and 2 (atomic
    recording; #35), 3 (read-only provenance, `app/citation_provenance.py`, validated stateful sessions only; #36) and
    4 (offline provenance evaluation v2: `app/citation_eval_v2.py`, runner `evaluation/citation_provenance_v2.py`,
-   `docs/PHASE_2_2_PROVENANCE_EVAL_V2.md`; #37) are merged. Milestone 4 metrics score the deterministic classifier on
-   synthetic fixtures only, never an agent. Milestone 5 (offline ledger preflight `scripts/preflight_ledger.py`, M1/G1
-   request templates `docs/PHASE_2_2_GATE_REQUESTS.md`) is on its own PR; the preflight never reports activation as
-   authorized. Enabling `CLOUDPILOT_CITATION_LEDGER` on the operational database needs owner approval M1 (not granted);
-   restarting the operational servers is G1 (not granted), and G1 does not imply M1.
+   `docs/PHASE_2_2_PROVENANCE_EVAL_V2.md`; #37) and 5 (offline ledger preflight `scripts/preflight_ledger.py`, M1/G1-H
+   request templates `docs/PHASE_2_2_GATE_REQUESTS.md`; #38) are merged. All of it is implemented on `main` and
+   verified offline only; none of it is deployed operationally. Milestone 4 metrics score the deterministic classifier
+   on synthetic fixtures only, never an agent. The preflight never reports activation as authorized. Enabling
+   `CLOUDPILOT_CITATION_LEDGER` on the operational database needs owner approval M1 (not granted; also needs a stable
+   G1-H and the session-digest decision); restarting the operational servers is G1-H (not granted), and G1-H does not
+   imply M1.
 
 Retrieval limits: BM25 with gate 0.35; held-out paraphrase R@5 is 0.1 (`docs/RAG_EVALUATION_RESULTS.md`). BGE and
 synonym results in `docs/PHASE_7A2_DEVELOPMENT_RESULTS.md` are development-only, not a held-out claim.
