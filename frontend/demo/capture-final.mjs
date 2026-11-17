@@ -37,6 +37,9 @@ try {
       ['08-b-policy','scenario-b','.decision-detail'],
       ['09-b-unchanged','scenario-b','.b-comparison'],
       ['10-safety','safety'], ['11-postmortem','postmortem'],
+      // Phase 8A LinkedIn cut: workflow strip, proposal, health check and evidence-status panel.
+      ['12-how-it-works','overview','.pipeline'], ['13-a-proposal','replay?step=21'],
+      ['14-a-health','replay?step=33'], ['15-evidence-status','overview','.overview-principle'],
     ];
     for (const [name,route,selector] of shots) {
       await page.goto(base+route,{waitUntil:'networkidle'});

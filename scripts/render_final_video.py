@@ -35,7 +35,8 @@ def timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 
-def write_subtitles(scenes: list[dict], audio: Path, output: Path) -> Path:
+def write_subtitles(scenes: list[dict], audio: Path, output: Path,
+                    name: str = "CloudPilot-two-scenario-final.en.srt") -> Path:
     blocks: list[str] = []
     scene_start = 0.0
     count = 0
@@ -59,7 +60,7 @@ def write_subtitles(scenes: list[dict], audio: Path, output: Path) -> Path:
             blocks.append(f"{count}\n{timestamp(pos)} --> {timestamp(pos + span)}\n{chunk}\n")
             pos += span
         scene_start += scene["duration"]
-    subtitle = output / "CloudPilot-two-scenario-final.en.srt"
+    subtitle = output / name
     subtitle.write_text("\n".join(blocks) + "\n", encoding="utf-8")
     return subtitle
 

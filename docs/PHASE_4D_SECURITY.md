@@ -22,7 +22,7 @@ This boundary depends on publishing **only `frontend/dist-demo/`** as a static P
 
 ## Known limits
 
-- No public deployment has been made. Cloudflare response behavior still needs verification at the eventual published URL, including the exact CSP and report iframe behavior.
+- At the time of this PR, no public deployment had been made. **Update (Phase 8A, 2026-11-17):** `https://cloudpilot-investigator-demo.pages.dev/` was observed serving a bundle whose asset hashes equal a local `npm run build:demo` of `main` at `51da172`. Read-only GETs returned the app CSP above (including `connect-src 'none'` and `frame-ancestors 'none'`), `404` for `/api/agent-runs` and `/mcp`, and the restrictive report CSP after Cloudflare's `.html` → extensionless 308 redirect. The current suite has 26 offline cases and eight browser tests. See [Phase 8A](PHASE_8A_PORTFOLIO_LAUNCH.md).
 - The original export contains more information than the public allowlist; publish only the generated assets. Public references such as `audit:18` identify records within the report, not a live database endpoint.
 - The SDK parent trace does not enumerate nested MCP calls. Audit rows lack formal run foreign keys. Final recovered values have no independent measurement timestamp. The release timing and telemetry support a timeout-regression hypothesis but do not prove sole causality or production impact.
 - The 22-case result measures deterministic backend and workflow safeguards on synthetic fixtures. It does not measure live-agent reliability or resistance to prompt injection at the model layer. Issue #7 records a known extra-MCP-argument validation gap that did not bypass human authorization; this static mode exposes no MCP handler.

@@ -1,0 +1,106 @@
+{
+  "title": "CloudPilot Investigator — LinkedIn showcase",
+  "disclosure": "Recorded AI agent execution · Simulated infrastructure",
+  "total_seconds": 87,
+  "scenes": [
+    {
+      "duration": 9,
+      "image": "01-overview.png",
+      "section": "THE PROBLEM",
+      "title": "Incident response takes evidence and care.",
+      "body": "When checkout fails, the fastest fix is not always the right one. An AI agent can gather evidence quickly; deciding to act still needs accountability.",
+      "callout": "CLOUDPILOT INVESTIGATOR",
+      "caption": "A portfolio prototype replaying two recorded agent runs.",
+      "source": "Local static reviewer demo · committed sanitized evidence",
+      "narration": "When checkout breaks, the fastest fix is not always the right one. Incident response takes evidence, and care."
+    },
+    {
+      "duration": 11,
+      "image": "12-how-it-works.png",
+      "section": "HOW IT WORKS",
+      "title": "The agent investigates. A human decides.",
+      "body": "A Cominty Managed Agent calls OAuth-protected MCP tools, weighs the evidence, and may propose a rollback. Approval is a human-only action.",
+      "callout": "AGENT → MCP → EVIDENCE → HUMAN → RECOVERY",
+      "caption": "The agent has no approval tool; the backend refuses unapproved execution.",
+      "source": "Architecture · MCP tool list · approval enforced in the SQLite store",
+      "narration": "In CloudPilot Investigator, a Cominty Managed Agent investigates through OAuth-protected MCP tools. It can propose a fix, but only a human can approve it."
+    },
+    {
+      "duration": 12,
+      "image": "02-scenario-a.png",
+      "section": "SCENARIO A · INC-1042",
+      "title": "Evidence first.",
+      "body": "The agent read the incident, deployments, metrics and logs. Release v2.4.1 cut a payment timeout 24.8 seconds before the incident; errors peaked at 38 percent.",
+      "callout": "38% ERRORS · 4,800 MS P95",
+      "caption": "Timing and telemetry support a rollback hypothesis; they do not prove sole cause.",
+      "source": "INC-1042 · recorded MCP audit and sanitized replay",
+      "narration": "In this recorded run, the agent read incident, deployment, metric and log evidence. A timeout change shipped twenty-five seconds before the incident, and errors climbed to thirty-eight percent."
+    },
+    {
+      "duration": 8,
+      "image": "13-a-proposal.png",
+      "section": "SCENARIO A · PROPOSAL",
+      "title": "Propose, then stop.",
+      "body": "The agent proposed rolling checkout-api back to the last stable version, v2.4.0, and the proposal stayed pending.",
+      "callout": "PROPOSAL PENDING · NOT EXECUTED",
+      "caption": "Creating a proposal cannot change the service.",
+      "source": "INC-1042 · propose_rollback audit and proposal record",
+      "narration": "It proposed rolling back to the last stable version, then stopped. The agent has no approval tool."
+    },
+    {
+      "duration": 8,
+      "image": "04-a-approval.png",
+      "section": "SCENARIO A · HUMAN AUTHORIZATION",
+      "title": "A human approves.",
+      "body": "One authenticated reviewer approved that exact proposal, once, in the dashboard. The decision is a separate audited human action.",
+      "callout": "ONE RECORDED HUMAN APPROVAL",
+      "caption": "No execution occurred before this approval.",
+      "source": "INC-1042 · proposal_approved audit by human-reviewer",
+      "narration": "A human reviewer approved that exact proposal, once, in an authenticated dashboard."
+    },
+    {
+      "duration": 10,
+      "image": "05-a-execution.png",
+      "section": "SCENARIO A · CONTROLLED EXECUTION",
+      "title": "Executed once, in a sandbox.",
+      "body": "Continuing the same Cominty thread, the agent read the approval and executed the rollback once against a SQLite sandbox.",
+      "callout": "ONE SIMULATED ROLLBACK",
+      "caption": "Simulated SQLite infrastructure; no cloud resource was changed.",
+      "source": "INC-1042 · execute_approved_rollback audit",
+      "narration": "Continuing the same Cominty thread, the agent executed the approved rollback once, in a SQLite sandbox, not real cloud infrastructure."
+    },
+    {
+      "duration": 10,
+      "image": "14-a-health.png",
+      "section": "SCENARIO A · VERIFICATION",
+      "title": "Then it checks health.",
+      "body": "A verification call read the sandbox state: checkout-api healthy on v2.4.0, 0.3 percent errors, 720 ms P95, incident resolved.",
+      "callout": "HEALTHY · V2.4.0 · RESOLVED",
+      "caption": "Final values are simulated sandbox state, not production telemetry.",
+      "source": "INC-1042 · verify_service_health audit and final snapshot",
+      "narration": "It then verified health. The sandbox shows the service healthy on version two point four point zero, and the incident resolved."
+    },
+    {
+      "duration": 11,
+      "image": "09-b-unchanged.png",
+      "section": "SCENARIO B · INC-2043",
+      "title": "Sometimes the right answer is: wait.",
+      "body": "In a separate recorded run, the evidence did not support a rollback. The agent recorded needs_more_evidence and left the incident open.",
+      "callout": "0 PROPOSALS · 0 EXECUTIONS",
+      "caption": "A provider failure was plausible but unconfirmed; nothing was changed.",
+      "source": "INC-2043 · MCP audit, decision row and unchanged SQLite state",
+      "narration": "In a separate recorded run, the evidence was incomplete. The agent made no proposal, recorded needs more evidence, and left the incident open."
+    },
+    {
+      "duration": 8,
+      "image": "15-evidence-status.png",
+      "section": "HONEST BY DESIGN",
+      "title": "Every step is replayable.",
+      "body": "The public demo is static playback of sanitized records. Retrieval and evaluations are offline; no agent runs on the site.",
+      "callout": "RECORDED · AUDITED · REVIEWABLE",
+      "caption": "Recorded AI agent execution · Simulated infrastructure",
+      "source": "cloudpilot-investigator-demo.pages.dev · static, read-only",
+      "narration": "Recorded agent execution. Simulated infrastructure. Every step backed by evidence you can replay."
+    }
+  ]
+}

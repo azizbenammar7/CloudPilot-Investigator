@@ -30,7 +30,7 @@ python3 demo/serve.py 4173
 
 Open `http://127.0.0.1:4173/#/overview` locally. The Scenario A and B deep links are `#/scenario-a` and `#/scenario-b`; `#/replay?step=24` remains a direct link to the recorded approval event. The A postmortem is available as Markdown, HTML and PDF. The static server applies the same `_headers` CSP used for the Cloudflare Pages bundle, including `connect-src 'none'`.
 
-The final video is rendered only from local static-demo captures and recorded evidence. `frontend/demo/capture-final.mjs` writes review screenshots, `frontend/demo/render-video-cards.mjs` builds the 11-scene storyboard, and `frontend/demo/record-final-clips.mjs` captures browser motion for the A replay and B evidence sections. `scripts/render_final_video.py` produces a 160-second, 1920×1080 H.264 MP4 with narration and an English subtitle track in a caller-provided directory outside Git. The prior Scenario A video remains separately archived outside Git.
+The final video is rendered only from local static-demo captures and recorded evidence. `frontend/demo/capture-final.mjs` writes review screenshots, `frontend/demo/render-video-cards.mjs` builds the 11-scene storyboard, and `frontend/demo/record-final-clips.mjs` captures browser motion for the A replay and B evidence sections. `scripts/render_final_video.py` produces a 160-second, 1920×1080 H.264 MP4 with narration and an English subtitle track in a caller-provided directory outside Git. The prior Scenario A video remains separately archived outside Git. The shorter 87-second LinkedIn cut, its narration and shot list are in [Phase 8A](PHASE_8A_PORTFOLIO_LAUNCH.md); it reuses the same local capture path and renders with `scripts/render_linkedin_video.py`.
 
 ## Review screenshots
 
