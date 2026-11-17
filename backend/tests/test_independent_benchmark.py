@@ -1,6 +1,8 @@
 """Synthetic rows only; no held-out benchmark content is loaded by this suite."""
 import copy
 import json
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -56,7 +58,7 @@ def data():
 def problems(protocol=None, questions=None, first=None, second=None, adjudications=None,
              development=None, decisions=None, books=None):
     base = data()
-    return bench.validate(protocol if protocol is not None else base[0],
+    return bench.validate_structure(protocol if protocol is not None else base[0],
                           questions if questions is not None else base[1],
                           first if first is not None else base[2],
                           second if second is not None else base[3],
@@ -67,6 +69,135 @@ def problems(protocol=None, questions=None, first=None, second=None, adjudicatio
 
 def test_complete_two_human_passes_validate():
     assert problems() == []
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda p: p.update(quotas={"paraphrase": 1}),
+    lambda p: p["quotas"].pop("symptom"),
+    lambda p: p["quotas"].update(paraphrase=23),
+    lambda p: p.pop("scenario_minimums"),
+    lambda p: p["scenario_minimums"].update(poisoned_document=0),
+    lambda p: p.pop("poison_fixture_minimum_distinct"),
+    lambda p: p.update(min_development_queries=1),
+    lambda p: p.pop("visible_reference_sha256"),
+    lambda p: p.update(visible_reference_sha256="0" * 64),
+    *[lambda p, key=key: p["candidate_definitions"].update({key: "changed"}) for key in "ABCD"],
+    lambda p: p["candidate_definitions"].update(A="BM25 coverage 0.10"),
+    lambda p: p.update(approved_rule_ids=[]),
+    lambda p: p.update(neural_model_revision="other"),
+    lambda p: p["adoption_criteria"].update(minimum_mrr_absolute_gain=0),
+    lambda p: p.update(one_shot_evaluator_path="other.py"),
+    lambda p: p.update(evaluation_protocol_version="unapproved-v2"),
+    lambda p: p.update(unexpected_policy_field=True),
+    lambda p: p.pop("guide_sha256"),
+])
+def test_production_policy_rejects_substitution_without_private_data(mutate):
+    protocol = json.loads((bench.REPO_ROOT / "docs/phase-7a4-benchmark-protocol.json").read_text())
+    mutate(protocol)
+    errors = bench.validate(protocol, [], [], [], [], [], [], [Book()])
+    assert "approved benchmark protocol mismatch" in errors
+    assert "q-001" not in " ".join(errors)
+
+
+def test_small_synthetic_structure_does_not_pass_production_policy():
+    p, q, a, b = data()
+    assert bench.validate_structure(p, q, a, b, [], [], [], [Book()]) == []
+    assert "approved benchmark protocol mismatch" in bench.validate(p, q, a, b, [], [], [], [Book()])
+
+
+@pytest.mark.parametrize("change", [
+    lambda p: p.update(quotas={"paraphrase": 1}),
+    lambda p: p["candidate_definitions"].update(B="all synonyms"),
+    lambda p: p["adoption_criteria"].update(minimum_citation_validity=0),
+])
+def test_policy_guard_survives_sabotaged_structural_validator(monkeypatch, change):
+    protocol = json.loads((bench.REPO_ROOT / "docs/phase-7a4-benchmark-protocol.json").read_text())
+    change(protocol)
+    monkeypatch.setattr(bench, "validate_structure", lambda *_: [])
+    assert bench.validate(protocol, [], [], [], [], [], [], [Book()]) == ["approved benchmark protocol mismatch"]
+
+
+def test_substituted_protocol_cannot_freeze_verify_or_preflight(tmp_path):
+    p, q, a, b = data()
+    files = {}
+    for name, rows in (("questions", q), ("first", a), ("second", b),
+                       ("adjudications", []), ("development", []), ("decisions", [])):
+        files[name] = tmp_path / f"{name}.jsonl"
+        files[name].write_text("".join(json.dumps(row) + "\n" for row in rows))
+    files["protocol"] = tmp_path / "protocol.json"
+    files["protocol"].write_text(json.dumps(p))
+    manifest = tmp_path / "freeze.json"
+    sources = [bench.REPO_ROOT / "scripts/prepare_independent_rag_benchmark.py"]
+    with pytest.raises(ValueError, match="approved benchmark protocol mismatch") as error:
+        bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z")
+    assert not manifest.exists()
+    assert "q-001" not in str(error.value)
+    assert str(tmp_path) not in str(error.value)
+    assert bench.verify(manifest, files, [Book()], sources) == ["benchmark is not frozen"]
+    with pytest.raises(ValueError, match="frozen"):
+        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "attestation.json")
+
+
+def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_path, monkeypatch):
+    # Isolate manifest integrity from 120-row collection validation; this bypass
+    # exists only in the test process, never in the CLI or production code.
+    p, q, a, b = data()
+    p = json.loads((bench.REPO_ROOT / "docs/phase-7a4-benchmark-protocol.json").read_text())
+    monkeypatch.setattr(bench, "validate_structure", lambda *_: [])
+    files = {}
+    for name, rows in (("questions", q), ("first", a), ("second", b),
+                       ("adjudications", []), ("development", []), ("decisions", [])):
+        files[name] = tmp_path / f"{name}.jsonl"
+        files[name].write_text("".join(json.dumps(row) + "\n" for row in rows))
+    files["protocol"] = tmp_path / "protocol.json"
+    files["protocol"].write_text(json.dumps(p))
+    source = tmp_path / "evaluator.py"
+    source.write_text("# pinned")
+    expected = bench.REPO_ROOT / p["one_shot_evaluator_path"]
+    original_hash = bench.labeling.file_sha256
+    monkeypatch.setattr(bench.labeling, "file_sha256",
+                        lambda path: "test-only-evaluator-pin" if path == expected else original_hash(path))
+    sources = [source, expected]
+    manifest = tmp_path / "freeze.json"
+    bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z")
+    assert bench.verify(manifest, files, [Book()], sources) == []
+    with pytest.raises(ValueError, match="attestation"):
+        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "missing-attestation.json")
+    original_protocol = files["protocol"].read_bytes()
+    weakened = dict(p, quotas={"paraphrase": 1})
+    files["protocol"].write_text(json.dumps(weakened))
+    with pytest.raises(ValueError, match="approved benchmark protocol mismatch"):
+        bench.verify(manifest, files, [Book()], sources)
+    with pytest.raises(ValueError, match="approved benchmark protocol mismatch"):
+        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "missing-attestation.json")
+    files["protocol"].write_bytes(original_protocol)
+    for name in ("questions", "first", "protocol"):
+        original = files[name].read_bytes()
+        files[name].write_bytes(original + b" ")
+        assert bench.verify(manifest, files, [Book()], sources)
+        files[name].write_bytes(original)
+    assert bench.verify(manifest, files, [Book("RB-A-001", "superseded")], sources)
+    source.write_text("# changed rule")
+    assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources)
+
+
+def test_cli_rejects_user_selected_weaker_protocol_before_private_inputs(tmp_path):
+    p, _, _, _ = data()
+    protocol = tmp_path / "weaker.json"
+    protocol.write_text(json.dumps(p))
+    secret = "PRIVATE-QUERY-REVIEWER-IDENTITY"
+    private = tmp_path / "questions.jsonl"
+    private.write_text(secret)
+    cmd = [sys.executable, str(bench.REPO_ROOT / "scripts/prepare_independent_rag_benchmark.py"),
+           "check", "--protocol", str(protocol), "--manifest", str(tmp_path / "freeze.json")]
+    for flag in ("questions", "first", "second", "adjudications", "development", "decisions"):
+        cmd += ["--" + flag, str(private)]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert "approved benchmark protocol mismatch" in result.stderr
+    assert secret not in result.stderr + result.stdout
+    assert str(tmp_path) not in result.stderr + result.stdout
+    assert not (tmp_path / "freeze.json").exists()
 
 
 def test_freeze_prerequisites_cannot_be_removed_from_protocol():
@@ -139,7 +270,7 @@ def test_complete_visible_reference_inventory_is_pinned():
 def test_unadjudicated_disagreement_blocks_freeze():
     p, q, a, b = data()
     b[0]["primary_docs"] = "RB-B-002"
-    assert "unadjudicated" in " ".join(bench.validate(p, q, a, b, [], [], [], [Book(), Book("RB-B-002")]))
+    assert "unadjudicated" in " ".join(bench.validate_structure(p, q, a, b, [], [], [], [Book(), Book("RB-B-002")]))
 
 
 def test_separate_human_can_adjudicate_with_evidence():
@@ -199,7 +330,7 @@ def test_poison_case_needs_real_fixture_mapping_and_owner_rationale():
     assert problems(p, q, a, b) == []
 
 
-def test_frozen_manifest_detects_query_label_corpus_and_rule_mutation(tmp_path):
+def test_small_synthetic_protocol_cannot_create_a_frozen_manifest(tmp_path):
     p, q, a, b = data()
     files = {}
     for name, rows in (("questions", q), ("first", a), ("second", b), ("adjudications", []),
@@ -214,26 +345,12 @@ def test_frozen_manifest_detects_query_label_corpus_and_rule_mutation(tmp_path):
     source.write_text("# pinned")
     manifest = tmp_path / "freeze.json"
     sources = [source, bench.REPO_ROOT / "scripts" / "prepare_independent_rag_benchmark.py"]
-    bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z")
-    assert bench.verify(manifest, files, [Book()], sources) == []
-    with pytest.raises(ValueError, match="attestation"):
-        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "no-attestation.json")
-    record = json.loads(manifest.read_text())
-    record["class_distribution"] = {"paraphrase": 500}
-    manifest.write_text(json.dumps(record))
-    assert "summary" in " ".join(bench.verify(manifest, files, [Book()], sources))
-    record["class_distribution"] = {"paraphrase": 1}
-    manifest.write_text(json.dumps(record))
-    for name in ("questions", "first", "protocol"):
-        original = files[name].read_bytes()
-        files[name].write_bytes(original + b" ")
-        assert bench.verify(manifest, files, [Book()], sources)
-        files[name].write_bytes(original)
-    assert bench.verify(manifest, files, [Book("RB-A-001", "superseded")], sources)
-    source.write_text("# changed rule")
-    assert bench.verify(manifest, files, [Book()], sources)
-    with pytest.raises(ValueError, match="already"):
+    with pytest.raises(ValueError, match="approved benchmark protocol mismatch"):
         bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z")
+    assert not manifest.exists()
+    assert "benchmark is not frozen" in bench.verify(manifest, files, [Book()], sources)
+    with pytest.raises(ValueError, match="frozen"):
+        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "no-attestation.json")
 
 
 def test_premature_evaluation_is_refused(tmp_path):

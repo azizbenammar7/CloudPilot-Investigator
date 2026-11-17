@@ -23,6 +23,9 @@ from app.knowledge.text import tokenize
 from . import labeling
 
 SCHEMA = "cloudpilot.independent-rag-benchmark/v1"
+# Independently reviewed v1 policy, pinned outside the user-selected protocol file.
+# A new protocol version needs a separately reviewed code change and owner approval.
+APPROVED_PROTOCOL_SHA256 = "9bc3b2ad131149cd29a272ddd0bbaf2b4ac9e70c6fe59ed7a541638eb56ca765"
 BLIND_GUIDE = REPO_ROOT / "docs" / "PHASE_7A4_BLIND_LABELING_GUIDE.md"
 _SUBSTANTIVE = ("query_class", "answerability", "primary_docs", "supporting_docs", "expected_flag")
 _QUESTION_FIELDS = ("id", "query", "origin", "origin_detail", "author_id", "collection_batch", "scenario_tags",
@@ -192,7 +195,7 @@ def _label_errors(rows: Sequence[Mapping], questions: Mapping[str, Mapping], boo
     return found
 
 
-def validate(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Mapping], second: Sequence[Mapping],
+def validate_structure(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Mapping], second: Sequence[Mapping],
              adjudications: Sequence[Mapping], development: Sequence[Mapping], decisions: Sequence[Mapping],
              books: Sequence[Runbook]) -> list[str]:
     """Return content-minimized error codes. Screening is lexical and requires human judgment."""
@@ -427,8 +430,19 @@ def validate(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Ma
     return sorted(set(errors))
 
 
+def validate(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Mapping], second: Sequence[Mapping],
+             adjudications: Sequence[Mapping], development: Sequence[Mapping], decisions: Sequence[Mapping],
+             books: Sequence[Runbook]) -> list[str]:
+    """Enforce the approved v1 contract before inspecting any private benchmark rows."""
+    if _digest(protocol) != APPROVED_PROTOCOL_SHA256:
+        return ["approved benchmark protocol mismatch"]
+    return validate_structure(protocol, questions, first, second, adjudications, development, decisions, books)
+
+
 def _load(files: Mapping[str, Path]) -> tuple[dict, list, list, list, list, list, list]:
     protocol = json.loads(files["protocol"].read_text(encoding="utf-8"))
+    if _digest(protocol) != APPROVED_PROTOCOL_SHA256:
+        raise ValueError("approved benchmark protocol mismatch")
     return (protocol, read_jsonl(files["questions"]), read_jsonl(files["first"]), read_jsonl(files["second"]),
             read_jsonl(files["adjudications"]), read_jsonl(files["development"]), read_jsonl(files["decisions"]))
 
