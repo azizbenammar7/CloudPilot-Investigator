@@ -25,6 +25,10 @@ def main() -> int:
     parser.add_argument("--development", type=Path)
     parser.add_argument("--decisions", type=Path)
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--reviewer-catalog-first", type=Path,
+                        help="private catalog copy actually staged for first reviewer")
+    parser.add_argument("--reviewer-catalog-second", type=Path,
+                        help="private catalog copy actually staged for second reviewer")
     parser.add_argument("--one-shot-evaluator", type=Path,
                         help="reviewed future evaluator source; required before freeze/verify/preflight")
     parser.add_argument("--attestation", type=Path, help="owner attestation, required for preflight only")
@@ -44,6 +48,7 @@ def main() -> int:
     if missing:
         parser.error("missing required paths: " + ", ".join(missing))
     files = {name: getattr(args, name) for name in names if name != "manifest"}
+    reviewer_catalogs = {"first": args.reviewer_catalog_first, "second": args.reviewer_catalog_second}
     try:
         for name, path in files.items():
             if name != "protocol":
@@ -52,6 +57,8 @@ def main() -> int:
         books = load_corpus()
         evaluator_files = ()
         if args.command in ("freeze", "verify", "preflight"):
+            if any(path is None for path in reviewer_catalogs.values()):
+                raise ValueError("both staged reviewer catalogs are required")
             expected = ROOT / benchmark.ONE_SHOT_EVALUATOR
             if (args.one_shot_evaluator is None or not expected.is_file() or
                     args.one_shot_evaluator.resolve() != expected.resolve() or not expected.resolve().is_relative_to(ROOT)):
@@ -66,17 +73,20 @@ def main() -> int:
             return 0 if not problems else 2
         if args.command == "freeze":
             record = benchmark.freeze(args.manifest, files, books, evaluator_files,
-                                      frozen_at=datetime.now(timezone.utc).isoformat())
+                                      frozen_at=datetime.now(timezone.utc).isoformat(),
+                                      reviewer_catalogs=reviewer_catalogs)
             print(json.dumps({"status": record["status"], "question_count": record["labeler_count_summary"]["two_pass_rows"],
                               "manifest_sha256": benchmark.labeling.file_sha256(args.manifest)}, sort_keys=True))
             return 0
         if args.command == "verify":
-            problems = benchmark.verify(args.manifest, files, books, evaluator_files)
+            problems = benchmark.verify(args.manifest, files, books, evaluator_files,
+                                        reviewer_catalogs=reviewer_catalogs)
             print(json.dumps({"status": "frozen_valid" if not problems else "invalid", "problem_codes": problems}, sort_keys=True))
             return 0 if not problems else 2
         if args.attestation is None:
             parser.error("preflight requires --attestation")
-        benchmark.assert_evaluation_ready(args.manifest, files, books, evaluator_files, args.attestation)
+        benchmark.assert_evaluation_ready(args.manifest, files, books, evaluator_files, args.attestation,
+                                          reviewer_catalogs=reviewer_catalogs)
         print(json.dumps({"status": "procedural_preflight_passed", "evaluation_executed": False}, sort_keys=True))
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:

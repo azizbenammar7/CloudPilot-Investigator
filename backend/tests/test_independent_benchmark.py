@@ -1,6 +1,8 @@
 """Synthetic rows only; no held-out benchmark content is loaded by this suite."""
 import copy
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -145,6 +147,7 @@ def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_pa
     p, q, a, b = data()
     p = json.loads((bench.REPO_ROOT / "docs/phase-7a4-benchmark-protocol.json").read_text())
     monkeypatch.setattr(bench, "validate_structure", lambda *_: [])
+    monkeypatch.setattr(bench, "_checked_books", lambda books: books)
     files = {}
     for name, rows in (("questions", q), ("first", a), ("second", b),
                        ("adjudications", []), ("development", []), ("decisions", [])):
@@ -165,8 +168,13 @@ def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_pa
     source = source_root / bench.ONE_SHOT_EVALUATOR
     sources = bench.required_evaluator_files()
     manifest = tmp_path / "freeze.json"
-    bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z")
-    assert bench.verify(manifest, files, [Book()], sources) == []
+    catalog = source_root / bench.REVIEWER_CATALOG
+    reviewer_catalogs = {name: tmp_path / f"{name}-catalog.md" for name in ("first", "second")}
+    for path in reviewer_catalogs.values():
+        shutil.copyfile(catalog, path)
+    bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z",
+                 reviewer_catalogs=reviewer_catalogs)
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=reviewer_catalogs) == []
     for incomplete in ([], [source], list(sources[:-1])):
         with pytest.raises(ValueError, match="evaluator file inventory"):
             bench.verify(manifest, files, [Book()], incomplete)
@@ -174,7 +182,8 @@ def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_pa
             bench.assert_evaluation_ready(manifest, files, [Book()], incomplete,
                                           tmp_path / "missing-attestation.json")
     with pytest.raises(ValueError, match="attestation"):
-        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "missing-attestation.json")
+        bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "missing-attestation.json",
+                                      reviewer_catalogs=reviewer_catalogs)
     original_protocol = files["protocol"].read_bytes()
     weakened = dict(p, quotas={"paraphrase": 1})
     files["protocol"].write_text(json.dumps(weakened))
@@ -190,21 +199,24 @@ def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_pa
         files[name].write_bytes(original)
     assert bench.verify(manifest, files, [Book("RB-A-001", "superseded")], sources)
     for dependency in (source, source_root / "backend/app/knowledge/grounding.py",
-                       source_root / "backend/evaluation/neural_eval.py"):
+                       source_root / "backend/evaluation/neural_eval.py",
+                       source_root / bench.REVIEWER_CATALOG):
         original = dependency.read_bytes()
         dependency.write_bytes(original + b"\n# changed rule\n")
-        assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources)
+        assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources,
+                                                                  reviewer_catalogs=reviewer_catalogs)
         dependency.write_bytes(original)
-    frozen = json.loads(manifest.read_text())
+    frozen_bytes = manifest.read_bytes()
+    frozen = json.loads(frozen_bytes)
     for change in (lambda record: record["evaluator_sha256"].pop("backend/app/knowledge/grounding.py"),
                    lambda record: record["evaluator_sha256"].update({"backend/app/knowledge/grounding.py": "0" * 64}),
                    lambda record: record.update(evaluator_sha256={})):
         altered = copy.deepcopy(frozen)
         change(altered)
         manifest.write_text(json.dumps(altered))
-        assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources)
-    manifest.write_text(json.dumps(frozen))
-    assert bench.verify(manifest, files, [Book()], sources) == []
+        assert "manifest integrity receipt mismatch" in bench.verify(manifest, files, [Book()], sources)
+    manifest.write_bytes(frozen_bytes)
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=reviewer_catalogs) == []
 
 
 def test_cli_rejects_user_selected_weaker_protocol_before_private_inputs(tmp_path):
@@ -395,3 +407,211 @@ def test_validator_errors_do_not_echo_question_identifiers():
     assert "q-001" not in " ".join(problems(p, q, a, b))
     a[0]["primary_docs"] = "RB-SECRET-TYPO-999"
     assert "RB-SECRET-TYPO-999" not in " ".join(problems(p, q, a, b))
+
+
+@pytest.fixture
+def synthetic_freeze(tmp_path, monkeypatch):
+    """Exercise actual freeze and verify with only 120-row validation isolated."""
+    protocol, questions, first, second = data()
+    protocol = json.loads((bench.REPO_ROOT / "docs/phase-7a4-benchmark-protocol.json").read_text())
+    monkeypatch.setattr(bench, "validate_structure", lambda *_: [])
+    monkeypatch.setattr(bench, "_checked_books", lambda books: books)
+    files = {}
+    for name, rows in (("questions", questions), ("first", first), ("second", second),
+                       ("adjudications", []), ("development", []), ("decisions", [])):
+        files[name] = tmp_path / f"{name}.jsonl"
+        files[name].write_text("".join(json.dumps(row) + "\n" for row in rows))
+    files["protocol"] = tmp_path / "protocol.json"
+    files["protocol"].write_text(json.dumps(protocol))
+    original = bench.REPO_ROOT
+    root = tmp_path / "source"
+    for name in (*bench.EVALUATOR_SOURCE_FILES, *bench.EVALUATOR_ASSET_FILES):
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if name == bench.ONE_SHOT_EVALUATOR:
+            target.write_text("# synthetic one-shot evaluator\n")
+        else:
+            shutil.copyfile(original / name, target)
+    monkeypatch.setattr(bench, "REPO_ROOT", root)
+    catalog = root / "backend/evaluation/rag_v2/pilot/runbook_catalog.md"
+    if not catalog.exists():
+        catalog.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(original / "backend/evaluation/rag_v2/pilot/runbook_catalog.md", catalog)
+    reviewer_catalogs = {name: tmp_path / f"{name}-catalog.md" for name in ("first", "second")}
+    for path in reviewer_catalogs.values():
+        shutil.copyfile(catalog, path)
+    sources = bench.required_evaluator_files()
+    manifest = tmp_path / "freeze.json"
+    bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z",
+                 reviewer_catalogs=reviewer_catalogs)
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=reviewer_catalogs) == []
+    return manifest, files, sources, reviewer_catalogs, root
+
+
+@pytest.mark.parametrize("change", [
+    lambda record: record.pop("frozen_at"),
+    lambda record: record.update(frozen_at="2026-11-18T00:00:00Z"),
+    lambda record: record.update(provenance="Plausible owner collection with two blind passes"),
+    lambda record: record.pop("provenance"),
+])
+def test_manifest_metadata_mutation_fails(synthetic_freeze, change):
+    manifest, files, sources, reviewer_catalogs, _ = synthetic_freeze
+    record = json.loads(manifest.read_text())
+    change(record)
+    manifest.write_text(json.dumps(record))
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=reviewer_catalogs)
+
+
+def test_staged_reviewer_catalog_mutation_fails(synthetic_freeze):
+    manifest, files, sources, reviewer_catalogs, _ = synthetic_freeze
+    reviewer_catalogs["first"].write_text("A different catalog\n")
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=reviewer_catalogs)
+    with pytest.raises(ValueError, match="frozen benchmark verification failed"):
+        bench.assert_evaluation_ready(manifest, files, [Book()], sources,
+                                      manifest.parent / "attestation.json", reviewer_catalogs=reviewer_catalogs)
+
+
+def test_direct_verification_requires_actual_reviewer_copies(synthetic_freeze):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    assert "both staged reviewer catalogs are required" in bench.verify(manifest, files, [Book()], sources)
+    assert "both staged reviewer catalogs are required" in bench.verify(
+        manifest, files, [Book()], sources, reviewer_catalogs={"first": catalogs["first"]})
+    assert "reviewers require separate staged catalog copies" in bench.verify(
+        manifest, files, [Book()], sources,
+        reviewer_catalogs={"first": catalogs["first"], "second": catalogs["first"]})
+
+
+@pytest.mark.parametrize("command", ("freeze", "verify", "preflight"))
+def test_cli_requires_staged_catalog_paths_before_private_data(tmp_path, command):
+    protocol = bench.REPO_ROOT / "docs/phase-7a4-benchmark-protocol.json"
+    private = tmp_path / "PRIVATE-QUESTION-SENTINEL.jsonl"
+    private.write_text("PRIVATE-QUESTION-SENTINEL")
+    cmd = [sys.executable, str(bench.REPO_ROOT / "scripts/prepare_independent_rag_benchmark.py"),
+           command, "--protocol", str(protocol), "--manifest", str(tmp_path / "freeze.json")]
+    for flag in ("questions", "first", "second", "adjudications", "development", "decisions"):
+        cmd += ["--" + flag, str(private)]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert "both staged reviewer catalogs are required" in result.stderr
+    assert "PRIVATE-QUESTION-SENTINEL" not in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize("kind", ("deleted", "replaced", "outside_symlink", "different_second"))
+def test_staged_catalog_missing_substituted_or_divergent_fails(synthetic_freeze, kind):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    target = catalogs["second" if kind == "different_second" else "first"]
+    if kind == "deleted":
+        target.unlink()
+    elif kind == "outside_symlink":
+        target.unlink()
+        target.symlink_to(files["questions"])
+    else:
+        target.write_text("substituted reviewer catalog\n")
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=catalogs)
+
+
+@pytest.mark.parametrize("name", ("frozen_at", "provenance", "schema", "status", "guide_version"))
+def test_required_manifest_semantics_fail_even_with_rehashed_receipt(synthetic_freeze, name):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    record = json.loads(manifest.read_text())
+    record.pop(name)
+    payload = json.dumps(record).encode()
+    manifest.write_bytes(payload)
+    bench._receipt_path(manifest).write_text(hashlib.sha256(payload).hexdigest() + "\n")
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=catalogs)
+
+
+@pytest.mark.parametrize("stamp", ("", "yesterday", "2026-13-01T00:00:00Z", "2026-11-17T00:00:00"))
+def test_invalid_frozen_timestamp_fails_with_matching_receipt(synthetic_freeze, stamp):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    record = json.loads(manifest.read_text())
+    record["frozen_at"] = stamp
+    payload = json.dumps(record).encode()
+    manifest.write_bytes(payload)
+    bench._receipt_path(manifest).write_text(hashlib.sha256(payload).hexdigest() + "\n")
+    assert "freeze timestamp is invalid" in bench.verify(manifest, files, [Book()], sources,
+                                                         reviewer_catalogs=catalogs)
+
+
+@pytest.mark.parametrize("stamp", ("", "2026-11-17T00:00:00", "2026-13-17T00:00:00Z"))
+def test_freeze_rejects_invalid_timestamp_before_creating_evidence(synthetic_freeze, stamp):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    target = manifest.parent / "invalid-timestamp.json"
+    with pytest.raises(ValueError, match="timezone-aware ISO 8601"):
+        bench.freeze(target, files, [Book()], sources, frozen_at=stamp, reviewer_catalogs=catalogs)
+    assert not target.exists() and not bench._receipt_path(target).exists()
+
+
+@pytest.mark.parametrize("change", (
+    lambda record: record.update(provenance="Plausible but false human collection"),
+    lambda record: record.update(extra_metadata="unknown"),
+    lambda record: record.update(schema="wrong-schema"),
+))
+def test_modified_manifest_metadata_fails_with_matching_receipt(synthetic_freeze, change):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    record = json.loads(manifest.read_text())
+    change(record)
+    payload = json.dumps(record).encode()
+    manifest.write_bytes(payload)
+    bench._receipt_path(manifest).write_text(hashlib.sha256(payload).hexdigest() + "\n")
+    assert bench.verify(manifest, files, [Book()], sources, reviewer_catalogs=catalogs)
+
+
+def test_receipt_missing_changed_and_truncated_manifest_fail(synthetic_freeze):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    receipt = bench._receipt_path(manifest)
+    original = receipt.read_bytes()
+    receipt.unlink()
+    assert "manifest integrity receipt is missing" in bench.verify(manifest, files, [Book()], sources,
+                                                                     reviewer_catalogs=catalogs)
+    receipt.write_bytes(b"0" * 64 + b"\n")
+    receipt.chmod(0o600)
+    assert "manifest integrity receipt mismatch" in bench.verify(manifest, files, [Book()], sources,
+                                                                   reviewer_catalogs=catalogs)
+    receipt.write_bytes(original)
+    manifest.write_bytes(b"{\"schema\":")
+    assert "manifest integrity receipt mismatch" in bench.verify(manifest, files, [Book()], sources,
+                                                                   reviewer_catalogs=catalogs)
+
+
+def test_repeated_freeze_and_receipt_collision_refuse_overwrite(synthetic_freeze):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    original = manifest.read_bytes()
+    receipt = bench._receipt_path(manifest)
+    original_receipt = receipt.read_bytes()
+    with pytest.raises(ValueError, match="already frozen"):
+        bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-18T00:00:00Z",
+                     reviewer_catalogs=catalogs)
+    assert manifest.read_bytes() == original and receipt.read_bytes() == original_receipt
+    manifest.unlink()
+    with pytest.raises(ValueError, match="already frozen"):
+        bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-18T00:00:00Z",
+                     reviewer_catalogs=catalogs)
+    assert not manifest.exists() and receipt.read_bytes() == original_receipt
+
+
+def test_receipt_creation_failure_rolls_back_new_manifest(tmp_path, monkeypatch, synthetic_freeze):
+    _, files, sources, catalogs, _ = synthetic_freeze
+    target = tmp_path / "interrupted-freeze.json"
+    original_open = bench.os.open
+    def interrupted(path, flags, mode=0o777):
+        if path == bench._receipt_path(target):
+            raise OSError("synthetic receipt interruption")
+        return original_open(path, flags, mode)
+    monkeypatch.setattr(bench.os, "open", interrupted)
+    with pytest.raises(ValueError, match="freeze evidence creation failed") as error:
+        bench.freeze(target, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z",
+                     reviewer_catalogs=catalogs)
+    assert str(tmp_path) not in str(error.value)
+    assert not target.exists() and not bench._receipt_path(target).exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes required")
+def test_broad_evidence_permissions_fail(synthetic_freeze):
+    manifest, files, sources, catalogs, _ = synthetic_freeze
+    assert os.stat(manifest).st_mode & 0o777 == 0o600
+    receipt = bench._receipt_path(manifest)
+    assert os.stat(receipt).st_mode & 0o777 == 0o600
+    receipt.chmod(0o644)
+    assert "private freeze evidence permissions are too broad" in bench.verify(
+        manifest, files, [Book()], sources, reviewer_catalogs=catalogs)

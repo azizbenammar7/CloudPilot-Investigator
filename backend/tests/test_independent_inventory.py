@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from evaluation import independent_benchmark as bench
+from app.knowledge.corpus import load_corpus
 
 
 def _source_tree(tmp_path: Path, monkeypatch) -> Path:
@@ -166,6 +167,54 @@ def test_changed_repository_protocol_fails_inventory(tmp_path, monkeypatch):
         bench.required_evaluator_files()
 
 
+def test_catalog_change_is_in_reviewed_inventory(tmp_path, monkeypatch):
+    root = _source_tree(tmp_path, monkeypatch)
+    catalog = root / "backend/evaluation/rag_v2/pilot/runbook_catalog.md"
+    catalog.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(bench.labeling.PILOT_CATALOG, catalog)
+    sources = bench.required_evaluator_files()
+    before = bench._evaluator_pins(sources)
+    catalog.write_text(catalog.read_text() + "\nchanged reviewer hint\n")
+    assert bench._evaluator_pins(sources) != before
+
+
+@pytest.mark.parametrize("change", ("deleted", "substituted", "external_symlink"))
+def test_catalog_cannot_be_missing_substituted_or_symlinked(tmp_path, monkeypatch, change):
+    root = _source_tree(tmp_path, monkeypatch)
+    catalog = root / bench.REVIEWER_CATALOG
+    if change == "deleted":
+        catalog.unlink()
+    elif change == "substituted":
+        catalog.write_text("substituted catalog\n")
+        assert bench._evaluator_pins(bench.required_evaluator_files())[
+            bench.REVIEWER_CATALOG] != bench.labeling.file_sha256(bench.labeling.PILOT_CATALOG)
+        return
+    else:
+        catalog.unlink()
+        outside = tmp_path / "outside.md"
+        outside.write_text("external catalog\n")
+        catalog.symlink_to(outside)
+    with pytest.raises(ValueError, match="evaluator file inventory"):
+        bench.required_evaluator_files()
+
+
+def test_authoritative_runbook_reload_rejects_stale_caller_books(tmp_path, monkeypatch):
+    stale = load_corpus()
+    original = bench.REPO_ROOT
+    root = tmp_path / "source"
+    runbooks = root / "backend/knowledge/runbooks"
+    shutil.copytree(original / "backend/knowledge/runbooks", runbooks)
+    source_doc = root / "docs/AGENT_INSTRUCTIONS.md"
+    source_doc.parent.mkdir(parents=True)
+    shutil.copyfile(original / "docs/AGENT_INSTRUCTIONS.md", source_doc)
+    monkeypatch.setattr(bench, "REPO_ROOT", root)
+    assert bench.corpus_pins(bench._checked_books(stale)) == bench.corpus_pins(stale)
+    runbook = next(runbooks.glob("*.md"))
+    runbook.write_text(runbook.read_text() + "\nChanged guidance.\n")
+    with pytest.raises(ValueError, match="authoritative runbook corpus is invalid"):
+        bench._checked_books(stale)
+
+
 def test_short_manifest_and_inventory_errors_do_not_echo_private_data(tmp_path, monkeypatch):
     root = _source_tree(tmp_path, monkeypatch)
     files = _inputs(tmp_path)
@@ -173,7 +222,7 @@ def test_short_manifest_and_inventory_errors_do_not_echo_private_data(tmp_path, 
     private.write_text('{"query":"PRIVATE-QUERY-SENTINEL"}\n')
     manifest = tmp_path / "freeze.json"
     manifest.write_text("{}")
-    assert bench.verify(manifest, files, [], bench.required_evaluator_files()) == ["unsupported or incomplete freeze manifest"]
+    assert bench.verify(manifest, files, [], bench.required_evaluator_files()) == ["manifest integrity receipt is missing"]
     files["questions"] = private
     try:
         bench.verify(manifest, files, [], [root / bench.ONE_SHOT_EVALUATOR])

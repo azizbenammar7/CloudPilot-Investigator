@@ -10,13 +10,14 @@ import ast
 import json
 import os
 import re
+import stat
 from collections import Counter
 from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 from typing import Mapping, Sequence
 
-from app.knowledge.corpus import REPO_ROOT, Runbook
+from app.knowledge.corpus import REPO_ROOT, Runbook, load_corpus
 from app.knowledge.rag_eval import ADVERSARIAL_DIR
 from app.knowledge.synonyms import LEXICON_FILE, Lexicon
 from app.knowledge.text import tokenize
@@ -62,6 +63,7 @@ EVALUATOR_ASSET_FILES = (
     "backend/evaluation/rag/queries.json",  # visible historical regression only
     "backend/evaluation/rag_v2/dev_v1.jsonl",
     "backend/evaluation/rag_v2/pilot/labels.csv",
+    "backend/evaluation/rag_v2/pilot/runbook_catalog.md",
     "backend/evaluation/rag_v2/sre_synonyms_v2.json",
     "backend/requirements-bootstrap.lock.txt",
     "backend/requirements-dev.lock.txt",
@@ -71,6 +73,16 @@ EVALUATOR_ASSET_FILES = (
     "docs/phase-7a4-benchmark-protocol.json",
 )
 BLIND_GUIDE = REPO_ROOT / "docs" / "PHASE_7A4_BLIND_LABELING_GUIDE.md"
+REVIEWER_CATALOG = "backend/evaluation/rag_v2/pilot/runbook_catalog.md"
+REVIEWER_PASSES = frozenset(("first", "second"))
+MANIFEST_FIELDS = frozenset((
+    "schema", "benchmark_id", "frozen_at", "status", "adjudication_status",
+    "dataset_sha256", "query_set_sha256", "class_distribution", "query_origin_distribution",
+    "scenario_distribution", "labeler_count_summary", "file_sha256", "evaluator_sha256",
+    "reviewer_catalog_sha256", "guide_version", "guide_sha256", "base_guide_sha256",
+    "corpus", "collection_protocol_version", "evaluation_protocol_version",
+    "source_code_version", "provenance",
+))
 _SUBSTANTIVE = ("query_class", "answerability", "primary_docs", "supporting_docs", "expected_flag")
 _QUESTION_FIELDS = ("id", "query", "origin", "origin_detail", "author_id", "collection_batch", "scenario_tags",
                     "poison_fixture_ids", "poison_rationale")
@@ -97,14 +109,24 @@ def require_private_path(path: Path) -> Path:
 def read_jsonl(path: Path) -> list[dict]:
     require_private_path(path)
     rows = []
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            if line.strip():
-                value = json.loads(line)
-                if not isinstance(value, dict):
-                    raise ValueError("JSONL rows must be objects")
-                rows.append(value)
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if line.strip():
+                    value = json.loads(line)
+                    if not isinstance(value, dict):
+                        raise ValueError("JSONL rows must be objects")
+                    rows.append(value)
+    except OSError as exc:
+        raise ValueError("private benchmark input is unreadable") from exc
     return rows
+
+
+def _private_sha256(path: Path) -> str:
+    try:
+        return labeling.file_sha256(path)
+    except OSError as exc:
+        raise ValueError("private benchmark input is unreadable") from exc
 
 
 def visible_reference_rows() -> list[dict[str, str]]:
@@ -251,6 +273,22 @@ def corpus_pins(books: Sequence[Runbook]) -> dict[str, str]:
         from app.knowledge.index import KnowledgeIndex
         pins["index_fingerprint"] = KnowledgeIndex(chunk for book in books for chunk in chunk_runbook(book)).fingerprint
     return pins
+
+
+def _checked_books(books: Sequence[Runbook]) -> tuple[Runbook, ...]:
+    """Reload the authoritative corpus so direct callers cannot supply stale labels or hashes."""
+    directory = REPO_ROOT / "backend/knowledge/runbooks"
+    if (directory.is_symlink() or not directory.resolve().is_relative_to(REPO_ROOT.resolve()) or
+            any(path.is_symlink() for path in directory.glob("*.md"))):
+        raise ValueError("authoritative runbook corpus is invalid")
+    try:
+        actual = load_corpus(directory, repo_root=REPO_ROOT)
+        if (not all(isinstance(book, Runbook) for book in books) or
+                corpus_pins(books) != corpus_pins(actual)):
+            raise ValueError("caller runbooks differ from authoritative corpus")
+    except (OSError, ValueError) as exc:
+        raise ValueError("authoritative runbook corpus is invalid") from exc
+    return actual
 
 
 def _normal(text: str) -> str:
@@ -578,7 +616,10 @@ def validate(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Ma
 
 
 def _approved_protocol(path: Path) -> dict:
-    protocol = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        protocol = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError("approved benchmark protocol is unreadable") from exc
     if _digest(protocol) != APPROVED_PROTOCOL_SHA256:
         raise ValueError("approved benchmark protocol mismatch")
     return protocol
@@ -609,13 +650,70 @@ def _summaries(questions: Sequence[Mapping], first: Sequence[Mapping], second: S
     }
 
 
+def _valid_frozen_at(value: object) -> bool:
+    if (not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value)):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _reviewer_catalog_pins(catalogs: Mapping[str, Path] | None, approved_sha: str) -> dict[str, str]:
+    if not isinstance(catalogs, Mapping) or set(catalogs) != REVIEWER_PASSES:
+        raise ValueError("both staged reviewer catalogs are required")
+    pins = {}
+    locations = set()
+    for name, path in catalogs.items():
+        if not isinstance(path, Path):
+            raise ValueError("staged reviewer catalog is invalid")
+        location = require_private_path(path)
+        locations.add(location)
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("staged reviewer catalog is missing or invalid")
+        pins[name] = _private_sha256(path)
+        if pins[name] != approved_sha:
+            raise ValueError("staged reviewer catalog differs from approved source")
+    if len(locations) != len(REVIEWER_PASSES):
+        raise ValueError("reviewers require separate staged catalog copies")
+    return pins
+
+
+def _receipt_path(manifest: Path) -> Path:
+    return manifest.with_name(manifest.name + ".sha256")
+
+
+def _receipt_error(manifest: Path, payload: bytes) -> list[str]:
+    receipt = _receipt_path(manifest)
+    require_private_path(receipt)
+    if not receipt.is_file():
+        return ["manifest integrity receipt is missing"]
+    try:
+        if os.name == "posix" and (stat.S_IMODE(manifest.stat().st_mode) & 0o077 or
+                                    stat.S_IMODE(receipt.stat().st_mode) & 0o077):
+            return ["private freeze evidence permissions are too broad"]
+        expected = hashlib.sha256(payload).hexdigest() + "\n"
+        if receipt.read_text(encoding="ascii") != expected:
+            return ["manifest integrity receipt mismatch"]
+    except (OSError, UnicodeError):
+        return ["manifest integrity receipt is unreadable"]
+    return []
+
+
 def freeze(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], evaluator_files: Sequence[Path],
-           *, frozen_at: str) -> dict:
+           *, frozen_at: str, reviewer_catalogs: Mapping[str, Path] | None = None) -> dict:
     require_private_path(manifest)
-    if manifest.exists():
+    receipt = _receipt_path(manifest)
+    require_private_path(receipt)
+    if manifest.exists() or receipt.exists():
         raise ValueError("benchmark is already frozen")
     _approved_protocol(files["protocol"])
     evaluator_files = _checked_evaluator_files(evaluator_files)
+    evaluator_pins = _evaluator_pins(evaluator_files)
+    reviewer_pins = _reviewer_catalog_pins(reviewer_catalogs, evaluator_pins[REVIEWER_CATALOG])
+    books = _checked_books(books)
     protocol, questions, first, second, adjudications, development, decisions = _load(files)
     errors = validate(protocol, questions, first, second, adjudications, development, decisions, books)
     required_evaluator = protocol.get("one_shot_evaluator_path")
@@ -623,12 +721,13 @@ def freeze(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], 
         errors.append("one-shot evaluator is not pinned")
     if errors:
         raise ValueError("benchmark invalid: " + "; ".join(errors))
-    datetime.fromisoformat(frozen_at.replace("Z", "+00:00"))
+    if not _valid_frozen_at(frozen_at):
+        raise ValueError("freeze timestamp must be timezone-aware ISO 8601")
     record = {"schema": SCHEMA, "benchmark_id": protocol["benchmark_id"], "frozen_at": frozen_at,
               "status": "frozen_awaiting_owner_access_attestation", "adjudication_status": "complete",
               **_summaries(questions, first, second, adjudications),
-              "file_sha256": {name: labeling.file_sha256(path) for name, path in files.items()},
-              "evaluator_sha256": _evaluator_pins(evaluator_files),
+              "file_sha256": {name: _private_sha256(path) for name, path in files.items()},
+              "evaluator_sha256": evaluator_pins, "reviewer_catalog_sha256": reviewer_pins,
               "guide_version": protocol["guide_version"], "guide_sha256": labeling.file_sha256(BLIND_GUIDE),
               "base_guide_sha256": labeling.file_sha256(labeling.CURRENT_GUIDE),
               "corpus": corpus_pins(books),
@@ -637,34 +736,80 @@ def freeze(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], 
               "source_code_version": protocol.get("source_code_version", "uncommitted-preparation"),
               "provenance": protocol.get("provenance", "owner-controlled private collection")}
     payload = json.dumps(record, indent=2, sort_keys=True) + "\n"
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(manifest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        handle.write(payload)
+    try:
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError("freeze evidence creation failed") from exc
+    created_manifest = created_receipt = False
+    try:
+        descriptor = os.open(manifest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        created_manifest = True
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(payload.encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        descriptor = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        created_receipt = True
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            handle.write(hashlib.sha256(payload.encode("utf-8")).hexdigest() + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        for created, path in ((created_receipt, receipt), (created_manifest, manifest)):
+            if created:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # incomplete evidence remains invalid and blocks another freeze
+        raise ValueError("freeze evidence creation failed") from exc
     return record
 
 
-def verify(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], evaluator_files: Sequence[Path]) -> list[str]:
+def verify(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], evaluator_files: Sequence[Path],
+           *, reviewer_catalogs: Mapping[str, Path] | None = None) -> list[str]:
     require_private_path(manifest)
     if not manifest.is_file():
         return ["benchmark is not frozen"]
     _approved_protocol(files["protocol"])
     evaluator_files = _checked_evaluator_files(evaluator_files)
-    record = json.loads(manifest.read_text(encoding="utf-8"))
+    try:
+        payload = manifest.read_bytes()
+    except OSError:
+        return ["freeze manifest is unreadable"]
+    receipt_errors = _receipt_error(manifest, payload)
+    if receipt_errors:
+        return receipt_errors
+    books = _checked_books(books)
+    try:
+        record = json.loads(payload.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return ["unsupported or incomplete freeze manifest"]
     if not isinstance(record, dict) or not isinstance(record.get("file_sha256"), dict) or not isinstance(record.get("evaluator_sha256"), dict):
         return ["unsupported or incomplete freeze manifest"]
     errors = []
+    if set(record) != MANIFEST_FIELDS:
+        errors.append("unsupported or incomplete freeze manifest")
     if (record.get("schema") != SCHEMA or record.get("adjudication_status") != "complete" or
             record.get("status") != "frozen_awaiting_owner_access_attestation"):
         errors.append("unsupported or incomplete freeze manifest")
+    if not _valid_frozen_at(record.get("frozen_at")):
+        errors.append("freeze timestamp is invalid")
+    if record.get("provenance") != _approved_protocol(files["protocol"])["provenance"]:
+        errors.append("freeze provenance changed")
     if set(record.get("file_sha256", {})) != set(files):
         errors.append("freeze input inventory changed")
     for name, path in files.items():
-        if record.get("file_sha256", {}).get(name) != labeling.file_sha256(path):
+        if record.get("file_sha256", {}).get(name) != _private_sha256(path):
             errors.append(f"frozen {name} changed")
     current = _evaluator_pins(evaluator_files)
     if current != record.get("evaluator_sha256"):
         errors.append("evaluation code or rule changed")
+    try:
+        staged = _reviewer_catalog_pins(reviewer_catalogs, current[REVIEWER_CATALOG])
+        if staged != record.get("reviewer_catalog_sha256"):
+            errors.append("staged reviewer catalog evidence changed")
+    except ValueError as exc:
+        errors.append(str(exc))
     if corpus_pins(books) != record.get("corpus"):
         errors.append("corpus content or metadata changed")
     if labeling.file_sha256(BLIND_GUIDE) != record.get("guide_sha256") or labeling.file_sha256(labeling.CURRENT_GUIDE) != record.get("base_guide_sha256"):
@@ -690,18 +835,25 @@ def verify(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], 
 
 
 def assert_evaluation_ready(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook],
-                            evaluator_files: Sequence[Path], attestation: Path) -> None:
+                            evaluator_files: Sequence[Path], attestation: Path,
+                            *, reviewer_catalogs: Mapping[str, Path] | None = None) -> None:
     """Procedural preflight only. This does not run retrieval or prove one-shot access."""
-    errors = verify(manifest, files, books, evaluator_files)
+    errors = verify(manifest, files, books, evaluator_files, reviewer_catalogs=reviewer_catalogs)
     if errors:
         raise ValueError("frozen benchmark verification failed: " + "; ".join(errors))
     require_private_path(attestation)
     if not attestation.is_file():
         raise ValueError("owner access attestation required")
-    stated = json.loads(attestation.read_text(encoding="utf-8"))
-    frozen = json.loads(manifest.read_text(encoding="utf-8"))
+    try:
+        stated = json.loads(attestation.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError("owner access attestation is unreadable") from exc
+    payload = manifest.read_bytes()
+    if _receipt_error(manifest, payload):
+        raise ValueError("frozen benchmark verification failed")
+    frozen = json.loads(payload.decode("utf-8"))
     if (stated.get("benchmark_id") != frozen["benchmark_id"] or
-            stated.get("manifest_sha256") != labeling.file_sha256(manifest) or
+            stated.get("manifest_sha256") != hashlib.sha256(payload).hexdigest() or
             stated.get("access_isolation_verified") is not True or not stated.get("owner_id") or
             not stated.get("evaluation_record_path")):
         raise ValueError("owner access attestation is incomplete or stale")
