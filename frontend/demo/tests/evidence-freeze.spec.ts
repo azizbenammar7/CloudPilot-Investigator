@@ -58,16 +58,17 @@ test('capture scripts refuse frozen evidence directories before capturing', () =
   const alias = join(scratch, 'alias');
   symlinkSync(frozenDir, alias);
   try {
+    // Every case uses --print-paths: the guard runs before that branch, and if it ever regressed the
+    // script would only print a plan instead of overwriting the frozen files during the test.
     const refusals: [string, string[]][] = [
-      ['capture-final.mjs', ['--screenshots-dir', '../docs/screenshots']],
       ['capture-final.mjs', ['--screenshots-dir', '../docs/screenshots', '--print-paths']],
       ['capture-final.mjs', ['--screenshots-dir', '../docs/portfolio/../screenshots/nested', '--print-paths']],
       ['capture-final.mjs', ['--screenshots-dir', '../docs/evidence/screenshots', '--print-paths']],
       ['capture-final.mjs', ['--screenshots-dir', alias, '--print-paths']],
       ['capture-final.mjs', ['../docs/screenshots', '--print-paths']],
-      ['capture.mjs', []],
-      ['capture.mjs', ['../docs/screenshots']],
-      ['capture.mjs', [alias]],
+      ['capture.mjs', ['--print-paths']],
+      ['capture.mjs', ['../docs/screenshots', '--print-paths']],
+      ['capture.mjs', [alias, '--print-paths']],
     ];
     for (const [script, args] of refusals) {
       const result = run(script, args);

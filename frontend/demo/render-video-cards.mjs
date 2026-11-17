@@ -4,6 +4,7 @@
 import {chromium} from '@playwright/test';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {linkFindings} from './video/link-guard.mjs';
 
 const output = resolve(process.argv[2] || '');
 if (!process.argv[2] || !output.startsWith('/')) throw new Error('Pass an absolute output directory');
@@ -31,13 +32,11 @@ if (storyboard) {
   if (typeof storyboard.disclosure !== 'string' || !storyboard.disclosure.trim()) throw new Error('Storyboard needs an on-screen disclosure');
   if (!Number.isInteger(storyboard.total_seconds)) throw new Error('Storyboard needs integer total_seconds');
   if (!Array.isArray(scenes) || !scenes.length) throw new Error('Storyboard needs scenes');
-  // No URL or host name may appear until a publication URL is chosen and verified: the original
-  // submission demo URL does not serve the Phase 8A workflow shown in these frames.
-  const link = /https?:\/\/|www\.|pages\.dev|\b[a-z0-9-]+\.(?:com|dev|app|io|net|org|ai)\b/i;
   for (const [index,scene] of scenes.entries()) for (const field of fields) {
     if (field === 'duration' ? !(scene.duration > 0) : typeof scene[field] !== 'string') throw new Error(`Scene ${index+1} has an invalid ${field}`);
-    if (field !== 'duration' && field !== 'image' && link.test(scene[field])) throw new Error(`Scene ${index+1} ${field} must not name a URL until a publication URL is verified`);
   }
+  const links = linkFindings(storyboard);
+  if (links.length) throw new Error(`Storyboard text must not name a URL until a publication URL is verified: ${links.join(', ')}`);
 }
 const expectedTotal = storyboard ? storyboard.total_seconds : 160;
 const topnote = storyboard ? storyboard.disclosure : 'RECORDED REAL AGENT · SIMULATED SERVICE';

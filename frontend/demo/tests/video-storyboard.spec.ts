@@ -4,13 +4,11 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {linkFindings, NAMED_LINK} from '../video/link-guard.mjs';
 
 const frontend = resolve(import.meta.dirname, '../..');
 const storyboardPath = join(frontend, 'demo/video/linkedin-storyboard.json');
 const storyboard = JSON.parse(readFileSync(storyboardPath, 'utf8'));
-const TEXT_FIELDS = ['section', 'title', 'body', 'callout', 'caption', 'source', 'narration'];
-// Any URL, bare host name or public-hosting domain. A future public URL must be verified before it is named.
-const LINK = /https?:\/\/|www\.|pages\.dev|\b[a-z0-9-]+\.(?:com|dev|app|io|net|org|ai)\b/i;
 
 test('storyboard keeps the disclosure, duration and recorded-scenario facts', () => {
   expect(storyboard.disclosure).toBe('Recorded AI agent execution · Simulated infrastructure');
@@ -25,10 +23,22 @@ test('storyboard keeps the disclosure, duration and recorded-scenario facts', ()
 });
 
 test('storyboard names no public URL or domain', () => {
-  for (const [index, scene] of storyboard.scenes.entries()) {
-    for (const field of TEXT_FIELDS) expect(scene[field], `scene ${index + 1} ${field}`).not.toMatch(LINK);
-  }
+  expect(linkFindings(storyboard)).toEqual([]);
   expect(storyboard.scenes.at(-1).source).toContain('new public URL pending');
+});
+
+test('link guard catches hosts and addresses but not versions or figures', () => {
+  for (const text of ['cloudpilot-investigator-demo.pages.dev', 'https://example.com/x', 'demo.example.co',
+    'www.example', 'see localhost:4173', '127.0.0.1:4173/#/overview', 'cloudpilot.site']) {
+    expect(text, text).toMatch(NAMED_LINK);
+  }
+  for (const text of ['v2.4.0', '24.8 seconds', '0.3 percent errors', '4,800 MS P95', 'needs_more_evidence',
+    'OAuth-protected MCP tools', 'Portfolio demo preview — new public URL pending · static, read-only']) {
+    expect(text, text).not.toMatch(NAMED_LINK);
+  }
+  const bad = structuredClone(storyboard);
+  bad.disclosure = 'Recorded AI agent execution · demo.example.dev';
+  expect(linkFindings(bad)).toEqual(['disclosure']);
 });
 
 test('card renderer refuses a storyboard that names a URL before launching a browser', () => {

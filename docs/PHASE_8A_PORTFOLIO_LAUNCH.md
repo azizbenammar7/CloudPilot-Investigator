@@ -22,7 +22,7 @@ The existing demo was accurate and well tested: two scenario pages, a 35-step re
 | The top-bar label `RECORDED · SIMULATED` was terse. | It now reads **Recorded AI agent execution · Simulated infrastructure** on every page and viewport. |
 | The overview did not separate live evidence from offline work. | A "What is real, what is offline" panel: recorded live runs; offline RAG not yet used by the live agent; synthetic evaluations that do not measure live-agent accuracy; the 120-question benchmark awaiting human labels. |
 
-No other page changed. No data, report, CSP, `_headers` or audit rule changed. Browser tests now also assert the disclosure on every route and viewport, the new overview content, five real list items in the workflow (no `display: contents`), and that the gate belongs to the human-only step.
+No other page changed. No data, report, CSP, `_headers` or audit rule changed. Browser tests now also assert the disclosure on every route and viewport, the new overview content, five real list items in the workflow (no `display: contents`; `role="list"` keeps list semantics in WebKit despite `list-style: none`), and that the gate belongs to the human-only step.
 
 ## 3. Technical truthfulness
 
@@ -73,7 +73,7 @@ OUT="$HOME/Documents/CloudPilot-Phase8A-video"
 python3 scripts/render_linkedin_video.py "$OUT"
 ```
 
-`capture-final.mjs` also writes the portfolio screenshots to `docs/portfolio/phase-8a/screenshots/` (override with `--screenshots-dir`; `--print-paths` lists the targets without capturing). It refuses `docs/screenshots/` and `docs/evidence/`, including through `..` segments or symlinks, because they hold the frozen submission evidence; `capture.mjs` now requires an explicit output directory under the same rule. `frontend/demo/tests/evidence-freeze.spec.ts` pins the SHA-256 of the seven submitted `final-*.png` files and runs both scripts against frozen targets as negative controls.
+`capture-final.mjs` also writes the portfolio screenshots to `docs/portfolio/phase-8a/screenshots/` (override with `--screenshots-dir`; `--print-paths` lists the targets without capturing). It refuses `docs/screenshots/` and `docs/evidence/`, including through `..` segments or symlinks, because they hold the frozen submission evidence; `capture.mjs` now requires an explicit output directory under the same rule and has the same `--print-paths` mode. `frontend/demo/tests/evidence-freeze.spec.ts` pins the SHA-256 of the seven submitted `final-*.png` files and runs both scripts against frozen targets as negative controls.
 
 The result is `CloudPilot-Investigator-linkedin-1080p.mp4` (1920×1080 H.264 at 24 fps, AAC, an English `mov_text` subtitle track marked default; global metadata stripped except the encoder tag) plus a sidecar `CloudPilot-Investigator-linkedin-1080p.en.srt`. The 160-second reviewer video pipeline is unchanged.
 
@@ -90,7 +90,7 @@ The identically named files in `docs/screenshots/` are the **frozen submission s
 | Check | Result |
 | --- | --- |
 | `scripts/audit_public_demo.py` on the branch build | Pass (re-run after the corrections): 9 static files, 35 events, 26 scenarios; no `.env`, database, source map, key, private run/thread/message/proposal ID, snapshot hash, agent ID, credential pattern, email, local path or operational endpoint string. |
-| Demo Playwright suite | 15/15 pass: no operational requests, only same-origin GETs, CSP blocks an attempted POST, admin/agent paths 404, downloads valid, no overflow at 1440/820/390 px, axe WCAG 2.1 AA clean on six views, plus four evidence-freeze and three storyboard checks. |
+| Demo Playwright suite | 16/16 pass: no operational requests, only same-origin GETs, CSP blocks an attempted POST, admin/agent paths 404, downloads valid, no overflow at 1440/820/390 px, axe WCAG 2.1 AA clean on six views, plus four evidence-freeze and four storyboard checks. |
 | Video text (`.srt`, storyboard, scene data) | Same sensitive-identifier and pattern scan: clean, and no URL or host name. MP4 container strings contain no path, name, email, token, secret or demo URL; the only URL is the x264 encoder's own banner. |
 | Repository files | No tracked `.env`, SQLite database, key or `mcp_auth.db`; `.env.example` has empty secret placeholders. No such file was ever added on any local ref. A dedicated full-history secret scanner (gitleaks or trufflehog) is **not installed** and was not run. |
 | Execution boundary | The static build has no API client, OAuth flow, Cominty SDK or action control; `_headers` unchanged. |
@@ -117,10 +117,10 @@ An independent review of PR #46 at `ba84358` raised two MEDIUM publication-integ
 | Finding | Correction |
 | --- | --- |
 | **MEDIUM — frozen evidence overwritten.** The PR replaced the seven submitted `docs/screenshots/final-*.png` files. | Restored byte-for-byte from `main` (git blobs equal `51da172`). New captures go to `docs/portfolio/phase-8a/screenshots/`. Capture scripts refuse frozen directories, and `evidence-freeze.spec.ts` pins the submitted hashes and exercises the refusals. [Final reviewer demo](FINAL_REVIEWER_DEMO.md) is back to its `main` text. |
-| **MEDIUM — video named the wrong URL.** Scene 9 cited the existing public demo, which does not serve the Phase 8A workflow shown in the frames. | Source line is now *Portfolio demo preview — new public URL pending*; scene 9 body says "This demo"; the card renderer rejects any URL or host in storyboard text. Candidate re-rendered; narration audio and subtitles are byte-identical to the previous candidate. |
+| **MEDIUM — video named the wrong URL.** Scene 9 cited the existing public demo, which does not serve the Phase 8A workflow shown in the frames. | Source line is now *Portfolio demo preview — new public URL pending*; scene 9 body says "This demo"; the card renderer rejects any URL, host or address in storyboard text, including the disclosure (`frontend/demo/video/link-guard.mjs`, shared with the tests). Candidate re-rendered; narration audio and subtitles are byte-identical to the previous candidate. |
 | LOW — README "Two runs". | Now "two recorded incident scenarios", with Scenario A's `chat.start`/`chat.send` on one thread explained. |
 | LOW — Phase 4D 22 vs 26 cases. | Phase 4D text restored as written; later observations (deployment, 26 cases, browser tests) moved to a labelled "Later updates" section. |
 | LOW — subtitle assumption. | Section 4 now requires uploading the sidecar `.srt` and checking captions after upload. |
-| LOW — `index === 3` and `display: contents`. | The gate renders for the step tagged *Human only*. List items keep their own boxes (flex, with CSS subgrid for the human step), so the ordered list keeps five list items; desktop layout is unchanged, and at tablet width the gate now sits in its own cell between steps 3 and 4. |
+| LOW — `index === 3` and `display: contents`. | The gate renders for the step tagged *Human only*. List items keep their own boxes (flex, with CSS subgrid for the human step), and both styled lists carry `role="list"`, so the ordered list keeps five list items; desktop layout is unchanged, and at tablet width the gate now sits in its own cell between steps 3 and 4. |
 | LOW — 24.8 s vs "twenty-five seconds". | Treated as rounding; the exact figure stays on the card and is asserted by the storyboard test. |
 
