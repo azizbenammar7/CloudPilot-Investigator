@@ -20,6 +20,13 @@ test('public demo stays static and replay navigation covers all 35 events', asyn
   const workflow = page.getByRole('list', {name: 'Investigation workflow'});
   await expect(workflow.locator('.pipeline-card')).toHaveCount(5);
   await expect(workflow.getByRole('note')).toContainText('The agent has no approval tool');
+  // Ordered-list semantics: five real list items, none flattened with display: contents.
+  await expect(workflow.getByRole('listitem')).toHaveCount(5);
+  expect(await workflow.locator(':scope > li').evaluateAll(items => items.map(item => getComputedStyle(item).display)))
+    .not.toContain('contents');
+  // The gate sits in the human-only approval step, immediately before its card.
+  await expect(workflow.locator('li.human .approval-gate + .pipeline-card')).toContainText('Human reviewer');
+  await expect(workflow.locator('.approval-gate')).toHaveCount(1);
   await expect(page.getByText('The live agent has not used this tool yet.')).toBeVisible();
   await expect(page.getByText('Human labels are pending, so no result is claimed.')).toBeVisible();
   await expect(page.getByText('REMEDIATE WITH HUMAN APPROVAL')).toBeVisible();

@@ -10,7 +10,7 @@
       "title": "Incident response takes evidence and care.",
       "body": "When checkout fails, the fastest fix is not always the right one. An AI agent can gather evidence quickly; deciding to act still needs accountability.",
       "callout": "CLOUDPILOT INVESTIGATOR",
-      "caption": "A portfolio prototype replaying two recorded agent runs.",
+      "caption": "A portfolio prototype replaying two recorded agent scenarios.",
       "source": "Local static reviewer demo · committed sanitized evidence",
       "narration": "When checkout breaks, the fastest fix is not always the right one. Incident response takes evidence, and care."
     },
@@ -96,10 +96,10 @@
       "image": "15-evidence-status.png",
       "section": "HONEST BY DESIGN",
       "title": "Every step is replayable.",
-      "body": "The public demo is static playback of sanitized records. Retrieval and evaluations are offline; no agent runs on the site.",
+      "body": "This demo is static playback of sanitized records. Retrieval and evaluations are offline; no agent runs in the demo.",
       "callout": "RECORDED · AUDITED · REVIEWABLE",
       "caption": "Recorded AI agent execution · Simulated infrastructure",
-      "source": "cloudpilot-investigator-demo.pages.dev · static, read-only",
+      "source": "Portfolio demo preview — new public URL pending · static, read-only",
       "narration": "Recorded agent execution. Simulated infrastructure. Every step backed by evidence you can replay."
     }
   ]

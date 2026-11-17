@@ -1,9 +1,13 @@
 // Capture the reviewed public static preview after `npm run build:demo` and `python3 demo/serve.py`.
+// Usage: node demo/capture.mjs /path/to/output. The Phase 4D captures in docs/screenshots are
+// frozen evidence; this script refuses to write there.
 import {chromium} from '@playwright/test';
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {assertWritable} from './screenshot-output.mjs';
 
-const output = resolve(import.meta.dirname, '../../docs/screenshots');
+if (!process.argv[2]) throw new Error('Pass an output directory (docs/screenshots is frozen challenge evidence)');
+const output = assertWritable(resolve(process.argv[2]), 'screenshots');
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({channel: 'chrome'});
 try {
