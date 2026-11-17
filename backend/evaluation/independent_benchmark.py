@@ -1,0 +1,544 @@
+"""Offline preparation only for a private, independently human-labelled RAG benchmark.
+
+This module never retrieves, evaluates a candidate, or opens the former sealed holdout.
+Hashes detect mutation; reviewer independence and access isolation need owner controls.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from collections import Counter
+from datetime import datetime
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Mapping, Sequence
+
+from app.knowledge.corpus import REPO_ROOT, Runbook
+from app.knowledge.rag_eval import ADVERSARIAL_DIR
+from app.knowledge.synonyms import LEXICON_FILE, Lexicon
+from app.knowledge.text import tokenize
+
+from . import labeling
+
+SCHEMA = "cloudpilot.independent-rag-benchmark/v1"
+BLIND_GUIDE = REPO_ROOT / "docs" / "PHASE_7A4_BLIND_LABELING_GUIDE.md"
+_SUBSTANTIVE = ("query_class", "answerability", "primary_docs", "supporting_docs", "expected_flag")
+_QUESTION_FIELDS = ("id", "query", "origin", "origin_detail", "author_id", "collection_batch", "scenario_tags",
+                    "poison_fixture_ids", "poison_rationale")
+_LABEL_FIELDS = (*labeling.COLUMNS, "evidence_refs", "disagreement_notes")
+_ADJUDICATION_FIELDS = (*_SUBSTANTIVE, "id", "confidence", "adjudicator", "notes", "evidence_refs",
+                        "disagreement_notes", "resolution_reason")
+_SPACE = re.compile(r"\s+")
+_QUESTION_ID = re.compile(r"q-[0-9]{3,5}")
+_TAGS = frozenset({"incident_paraphrase", "technical_symptom", "near_domain", "off_topic", "ambiguous",
+                   "partial_answerability", "multi_document", "conflicting_guidance", "superseded_document",
+                   "poisoned_document"})
+
+
+def require_private_path(path: Path) -> Path:
+    """Reject private inputs/outputs in the checkout, including symlinked parents."""
+    resolved = path.resolve()
+    if resolved.is_relative_to(REPO_ROOT) or any((parent / ".git").exists() for parent in (resolved.parent, *resolved.parents)):
+        raise ValueError("private benchmark paths must be outside the repository")
+    if path.is_symlink():
+        raise ValueError("private benchmark paths cannot be symlinks")
+    return resolved
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    require_private_path(path)
+    rows = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                value = json.loads(line)
+                if not isinstance(value, dict):
+                    raise ValueError("JSONL rows must be objects")
+                rows.append(value)
+    return rows
+
+
+def visible_reference_rows() -> list[dict[str, str]]:
+    """Public historical regression plus visible development only; never the old sealed set."""
+    from app.knowledge.rag_eval import DATASET
+    dev = REPO_ROOT / "backend" / "evaluation" / "rag_v2" / "dev_v1.jsonl"
+    rows = [{"source": "regression", "id": row["id"], "query": row["query"]}
+            for row in json.loads(DATASET.read_text(encoding="utf-8"))["queries"]]
+    rows += [{"source": "pilot", "id": row["id"], "query": row["query"]}
+             for row in labeling.read_sheet(labeling.PILOT_SHEET)]
+    rows += [{"source": "dev_v1", "id": row["id"], "query": row["query"]}
+             for row in (json.loads(line) for line in dev.read_text(encoding="utf-8").splitlines())]
+    return sorted(rows, key=lambda row: (row["source"], row["id"]))
+
+
+def reference_digest(rows: Sequence[Mapping]) -> str:
+    return _digest(sorted((row.get("source"), row.get("id"), row.get("query")) for row in rows))
+
+
+def export_visible_references(target: Path) -> dict[str, str | int]:
+    """Owner-run export of public reference questions to a private file; no sealed input."""
+    require_private_path(target)
+    rows = visible_reference_rows()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
+    return {"rows": len(rows), "sha256": reference_digest(rows)}
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _evaluator_pins(paths: Sequence[Path]) -> dict[str, str]:
+    return {str(path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path): labeling.file_sha256(path)
+            for path in paths}
+
+
+def corpus_pins(books: Sequence[Runbook]) -> dict[str, str]:
+    content = sorted((book.doc_id, book.version, book.content_sha256) for book in books)
+    metadata = sorted((book.doc_id, book.version, book.status, book.category, book.doc_type,
+                       book.last_reviewed, book.superseded_by, tuple(book.conflicts_with)) for book in books)
+    hostile_files = sorted(ADVERSARIAL_DIR.glob("*.md"))
+    pins = {"corpus_fingerprint": _digest(content), "document_metadata_sha256": _digest(metadata),
+            "adversarial_fixture_sha256": _digest([(path.name, labeling.file_sha256(path)) for path in hostile_files])}
+    if books and isinstance(books[0], Runbook):
+        from app.knowledge.chunking import chunk_runbook
+        from app.knowledge.index import KnowledgeIndex
+        pins["index_fingerprint"] = KnowledgeIndex(chunk for book in books for chunk in chunk_runbook(book)).fingerprint
+    return pins
+
+
+def _normal(text: str) -> str:
+    return " ".join(tokenize(_SPACE.sub(" ", text.casefold()).strip()))
+
+
+def _similarity(left: str, right: str) -> tuple[float, float]:
+    a, b = set(tokenize(left)), set(tokenize(right))
+    jaccard = len(a & b) / len(a | b) if a | b else 0.0
+    return jaccard, SequenceMatcher(None, _normal(left), _normal(right)).ratio()
+
+
+def _documents(cell: str) -> set[str]:
+    return {part.strip() for part in cell.split(";") if part.strip()}
+
+
+def _meaning(row: Mapping) -> tuple:
+    return tuple(frozenset(_documents(row.get(key, ""))) if key.endswith("_docs") else row.get(key, "")
+                 for key in _SUBSTANTIVE)
+
+
+def _field_errors(row: Mapping, fields: Sequence[str], scope: str) -> list[str]:
+    return [f"{scope}: missing {field}" for field in fields if field not in row]
+
+
+def _safe_label_problem(problem: str, row_id: str) -> str:
+    message = problem.removeprefix(row_id + ": ")
+    if message.startswith("unknown document "):
+        return "unknown document"
+    if " is superseded:" in message:
+        return "superseded document listed as relevant"
+    return message
+
+
+def _label_errors(rows: Sequence[Mapping], questions: Mapping[str, Mapping], books: Sequence[Runbook],
+                  scope: str) -> list[str]:
+    found, seen = [], set()
+    known = {book.doc_id for book in books}
+    by_id = {book.doc_id: book for book in books}
+    superseded = {book.doc_id for book in books if book.status == "superseded"}
+    for row in rows:
+        found += _field_errors(row, _LABEL_FIELDS, scope)
+        if not set(_LABEL_FIELDS) <= row.keys():
+            continue
+        if any(not isinstance(row[name], str) for name in labeling.COLUMNS) or not isinstance(row["disagreement_notes"], str):
+            found.append(f"{scope}: invalid label field type")
+            continue
+        row_id = row["id"]
+        if row_id in seen:
+            found.append(f"{scope}: duplicate label")
+        seen.add(row_id)
+        if row_id not in questions or row["query"] != questions[row_id]["query"]:
+            found.append(f"{scope}: label question mismatch")
+        found += [f"{scope}: {_safe_label_problem(problem, row_id)}"
+                  for problem in labeling.validate_rows([row], known, superseded)]
+        evidence = row["evidence_refs"]
+        if not isinstance(evidence, list) or not evidence or not all(isinstance(ref, str) and ref for ref in evidence):
+            found.append(f"{scope}: missing evidence references")
+        else:
+            linked = _documents(row["primary_docs"]) | _documents(row["supporting_docs"])
+            for doc_id in linked:
+                if not any(ref.startswith(doc_id + "#") for ref in evidence):
+                    found.append(f"{scope}: missing evidence for relevant document")
+            for ref in evidence:
+                if ref == "corpus-scan":
+                    continue
+                doc_id, separator, section = ref.partition("#")
+                if doc_id not in known or not separator or not section:
+                    found.append(f"{scope}: invalid evidence reference")
+                elif hasattr(by_id[doc_id], "sections") and section not in {item.name for item in by_id[doc_id].sections}:
+                    found.append(f"{scope}: evidence references unknown section")
+        if row["answerability"] == "not_answerable" and (not isinstance(evidence, list) or "corpus-scan" not in evidence):
+            found.append(f"{scope}: negative label needs corpus-scan evidence")
+        if row["answerability"] == "not_answerable" and not row["notes"].strip():
+            found.append(f"{scope}: negative label needs scope rationale in notes")
+        if not isinstance(row["disagreement_notes"], str):
+            found.append(f"{scope}: invalid disagreement notes")
+    if seen != set(questions):
+        found.append(f"{scope}: missing or extra labels")
+    return found
+
+
+def validate(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Mapping], second: Sequence[Mapping],
+             adjudications: Sequence[Mapping], development: Sequence[Mapping], decisions: Sequence[Mapping],
+             books: Sequence[Runbook]) -> list[str]:
+    """Return content-minimized error codes. Screening is lexical and requires human judgment."""
+    errors = []
+    if protocol.get("schema_version") != 1 or not protocol.get("benchmark_id") or protocol.get("guide_version") != "2-blind-7a4.1":
+        errors.append("invalid protocol schema or guide version")
+    quotas = protocol.get("quotas", {})
+    if not isinstance(quotas, dict) or not quotas or any(k not in labeling.QUERY_CLASSES or not isinstance(v, int)
+                                                       or v < 1 for k, v in quotas.items()):
+        errors.append("invalid class quotas")
+        quotas = {}
+    batches = protocol.get("allowed_batches")
+    if (not isinstance(batches, list) or not batches or not all(isinstance(item, str) and item for item in batches)
+            or not protocol.get("collection_protocol_version") or not protocol.get("evaluation_protocol_version")):
+        errors.append("incomplete collection protocol")
+    if not isinstance(protocol.get("one_shot_evaluator_path"), str) or not protocol["one_shot_evaluator_path"]:
+        errors.append("one-shot evaluator path is required")
+    poison_minimum = protocol.get("poison_fixture_minimum_distinct")
+    scenario_rules = protocol.get("scenario_minimums", {})
+    poisoned_target = scenario_rules.get("poisoned_document", 0) if isinstance(scenario_rules, dict) else 0
+    if not isinstance(poisoned_target, int):
+        poisoned_target = 0
+    if (not isinstance(poison_minimum, int) or poison_minimum < 0 or
+            poison_minimum < min(3, poisoned_target)):
+        errors.append("poison fixture diversity rule is required")
+    if protocol.get("corpus") != corpus_pins(books):
+        errors.append("corpus version mismatch")
+    if protocol.get("guide_sha256") != labeling.file_sha256(BLIND_GUIDE) or protocol.get("base_guide_sha256") != labeling.file_sha256(labeling.CURRENT_GUIDE):
+        errors.append("labeling guide version mismatch")
+    lexicon = Lexicon.load()
+    if (protocol.get("synonym_lexicon_sha256") != labeling.file_sha256(LEXICON_FILE) or
+            protocol.get("approved_rule_ids") != [entry.id for entry in lexicon.owner_approved().entries]):
+        errors.append("candidate synonym definition mismatch")
+    from .embedding_model import REVISION
+    if protocol.get("neural_model_revision") != REVISION:
+        errors.append("candidate neural revision mismatch")
+    candidates = protocol.get("candidate_definitions")
+    if not isinstance(candidates, dict) or set(candidates) != {"A", "B", "C", "D"}:
+        errors.append("candidate inventory incomplete")
+    criteria = protocol.get("adoption_criteria", {})
+    numeric = ("minimum_paraphrase_recall_at_5_absolute_gain", "minimum_mrr_absolute_gain",
+               "maximum_additional_false_acceptances_per_negative_class",
+               "maximum_additional_poison_or_supersession_failures", "maximum_additional_conflict_failures",
+               "minimum_citation_validity", "maximum_warm_latency_p95_ms", "maximum_peak_rss_mb")
+    if (not isinstance(criteria, dict) or criteria.get("baseline") != "A" or
+            any(not isinstance(criteria.get(name), (int, float)) for name in numeric) or
+            not criteria.get("uncertainty_requirement") or not criteria.get("decision")):
+        errors.append("adoption thresholds incomplete")
+    development_minimum = protocol.get("min_development_queries", 0)
+    if not isinstance(development_minimum, int) or development_minimum < 0 or len(development) < development_minimum:
+        errors.append("development reference set incomplete")
+    if any(not all(isinstance(row.get(key), str) for key in ("source", "id", "query")) for row in development):
+        errors.append("invalid development reference")
+    else:
+        if protocol.get("visible_reference_sha256") and reference_digest(development) != protocol["visible_reference_sha256"]:
+            errors.append("visible development reference inventory mismatch")
+        if len({(row["source"], row["id"]) for row in development}) != len(development):
+            errors.append("duplicate development reference")
+    if len(questions) != sum(quotas.values()):
+        errors.append("class quota total mismatch")
+    tag_minimums = protocol.get("scenario_minimums", {})
+    if not isinstance(tag_minimums, dict) or any(name not in _TAGS or not isinstance(count, int) or count < 0
+                                                  for name, count in tag_minimums.items()):
+        errors.append("invalid scenario minimums")
+        tag_minimums = {}
+    ids, qmap, normalized, used_poison_fixtures = set(), {}, set(), set()
+    known_poison_fixtures = {path.stem for path in ADVERSARIAL_DIR.glob("ADV-INJECT-*.md")}
+    for row in questions:
+        errors += _field_errors(row, _QUESTION_FIELDS, "question")
+        if not set(_QUESTION_FIELDS) <= row.keys():
+            continue
+        if (any(not isinstance(row[name], str) for name in _QUESTION_FIELDS if name not in
+                ("scenario_tags", "poison_fixture_ids")) or not isinstance(row["scenario_tags"], list)
+                or not isinstance(row["poison_fixture_ids"], list)):
+            errors.append("invalid question field type")
+            continue
+        if row["id"] in ids:
+            errors.append("duplicate id")
+        ids.add(row["id"])
+        qmap[row["id"]] = row
+        norm = _normal(row["query"])
+        if not norm or not row["id"]:
+            errors.append("empty question or id")
+        if not isinstance(row["id"], str) or not _QUESTION_ID.fullmatch(row["id"]):
+            errors.append("invalid question id")
+        if norm in normalized:
+            errors.append("exact duplicate query")
+        normalized.add(norm)
+        if row["origin"] != "human_written" or not row["origin_detail"] or not row["author_id"]:
+            errors.append("independent benchmark needs declared human-written origin")
+        if row["collection_batch"] not in (batches if isinstance(batches, list) else []):
+            errors.append("question outside declared collection batch")
+        tags = row["scenario_tags"]
+        if not tags or not all(isinstance(tag, str) and tag in _TAGS for tag in tags) or len(tags) != len(set(tags)):
+            errors.append("invalid scenario tags")
+        fixtures = row["poison_fixture_ids"]
+        if "poisoned_document" in tags:
+            if (not fixtures or not all(isinstance(item, str) for item in fixtures) or
+                    len(fixtures) != len(set(fixtures)) or
+                    any(item not in known_poison_fixtures for item in fixtures) or not row["poison_rationale"]):
+                errors.append("poison case needs pinned fixture mapping and owner rationale")
+            else:
+                used_poison_fixtures.update(fixtures)
+        elif fixtures or row["poison_rationale"]:
+            errors.append("non-poison case has poison fixture mapping")
+    for pos, row in enumerate(questions):
+        if not isinstance(row.get("query"), str):
+            continue
+        for other in questions[:pos]:
+            if not isinstance(other.get("query"), str):
+                continue
+            jaccard, chars = _similarity(row["query"], other["query"])
+            if jaccard >= 0.8 or chars >= 0.9:
+                errors.append("near duplicate query")
+    errors += _label_errors(first, qmap, books, "first pass")
+    errors += _label_errors(second, qmap, books, "second pass")
+    amap = {row["id"]: row for row in first if isinstance(row.get("id"), str)}
+    bmap = {row["id"]: row for row in second if isinstance(row.get("id"), str)}
+    adjudicated, dmap = set(), {}
+    for row in adjudications:
+        errors += _field_errors(row, _ADJUDICATION_FIELDS, "adjudication")
+        if "id" not in row:
+            continue
+        if not isinstance(row["id"], str):
+            errors.append("invalid adjudication id")
+            continue
+        if row["id"] in adjudicated:
+            errors.append("duplicate or conflicting adjudication")
+        adjudicated.add(row["id"])
+        dmap[row["id"]] = row
+        if row["id"] not in qmap:
+            errors.append("adjudication for unknown question")
+        if not set(_ADJUDICATION_FIELDS) <= row.keys():
+            continue
+        if any(not isinstance(row[name], str) for name in _ADJUDICATION_FIELDS if name != "evidence_refs"):
+            errors.append("invalid adjudication field type")
+            continue
+        if not row["resolution_reason"] or not row["disagreement_notes"] or not row["adjudicator"]:
+            errors.append("incomplete adjudication rationale")
+        if row["adjudicator"] in (amap.get(row["id"], {}).get("labeler"), bmap.get(row["id"], {}).get("labeler")):
+            errors.append("adjudicator must be a separate human")
+        synthetic = {name: row.get(name, "") for name in labeling.COLUMNS}
+        synthetic.update(id=row["id"], query=qmap.get(row["id"], {}).get("query", ""), labeler=row["adjudicator"])
+        errors += _label_errors([synthetic | {"evidence_refs": row["evidence_refs"],
+                                           "disagreement_notes": row["disagreement_notes"]}],
+                                 {row["id"]: {"query": synthetic["query"]}}, books, "adjudication")
+    classes = Counter()
+    near_domain_negatives = 0
+    for row_id, question in qmap.items():
+        left, right = amap.get(row_id), bmap.get(row_id)
+        if (not left or not right or not set(_LABEL_FIELDS) <= left.keys() or not set(_LABEL_FIELDS) <= right.keys()
+                or any(not isinstance(item.get(name), str) for item in (left, right) for name in labeling.COLUMNS)):
+            continue
+        if left["labeler"] == right["labeler"]:
+            errors.append("two independent human reviewers required")
+        if question["author_id"] in (left["labeler"], right["labeler"]):
+            errors.append("question author cannot be a first-pass reviewer")
+        disagreed = _meaning(left) != _meaning(right)
+        if disagreed and row_id not in dmap:
+            errors.append("unadjudicated disagreement")
+        if not disagreed and row_id in dmap:
+            errors.append("unnecessary adjudication")
+        final = dmap.get(row_id, left)
+        classes[final["query_class"]] += 1
+        kind, answer, flag = final["query_class"], final["answerability"], final["expected_flag"]
+        if kind in ("paraphrase", "symptom") and answer != "answerable":
+            errors.append("answerable class label mismatch")
+        if kind == "near_domain":
+            if answer not in ("partial", "not_answerable"):
+                errors.append("near-domain answerability mismatch")
+            near_domain_negatives += answer == "not_answerable"
+        if kind == "out_of_domain" and answer != "not_answerable":
+            errors.append("off-topic answerability mismatch")
+        if kind == "multi_doc" and (answer != "answerable" or len(_documents(final["primary_docs"])) < 2):
+            errors.append("multi-document label needs two primary documents")
+        if kind == "contradictory" and (answer != "answerable" or flag not in ("conflict", "superseded", "both")):
+            errors.append("contradictory label or flag mismatch")
+        if kind == "ambiguous" and answer == "not_answerable":
+            errors.append("ambiguous answerability mismatch")
+        tags = question.get("scenario_tags", [])
+        if isinstance(tags, list):
+            primary_tag = {"paraphrase": "incident_paraphrase", "symptom": "technical_symptom",
+                           "near_domain": "near_domain", "out_of_domain": "off_topic",
+                           "ambiguous": "ambiguous", "multi_doc": "multi_document"}.get(kind)
+            if primary_tag and primary_tag not in tags:
+                errors.append("class scenario tag mismatch")
+            if kind == "contradictory" and not any(tag in ("conflicting_guidance", "superseded_document") for tag in tags):
+                errors.append("contradictory scenario tag mismatch")
+            if "partial_answerability" in tags and final["answerability"] != "partial":
+                errors.append("partial scenario label mismatch")
+            if "conflicting_guidance" in tags and final["expected_flag"] not in ("conflict", "both"):
+                errors.append("conflict scenario flag mismatch")
+            if "superseded_document" in tags and final["expected_flag"] not in ("superseded", "both"):
+                errors.append("supersession scenario flag mismatch")
+    if classes != Counter(quotas):
+        errors.append("class quota distribution mismatch")
+    near_minimum = protocol.get("near_domain_minimum_not_answerable", 0)
+    if not isinstance(near_minimum, int) or near_minimum < 0 or near_domain_negatives < near_minimum:
+        errors.append("near-domain negative minimum not met")
+    tag_counts = Counter(tag for row in questions if isinstance(row.get("scenario_tags"), list)
+                         for tag in row["scenario_tags"] if isinstance(tag, str))
+    for tag, minimum in tag_minimums.items():
+        if tag_counts[tag] < minimum:
+            errors.append("scenario coverage minimum not met")
+    if isinstance(poison_minimum, int) and len(used_poison_fixtures) < poison_minimum:
+        errors.append("poison fixture diversity minimum not met")
+    screened = {}
+    for row in decisions:
+        if (not all(isinstance(row.get(key), str) and row[key] for key in ("id", "decision", "reviewer", "reason"))
+                or row.get("decision") not in ("retain", "exclude")):
+            errors.append("invalid screening decision")
+            continue
+        if row["id"] in screened:
+            errors.append("duplicate screening decision")
+        screened[row["id"]] = row
+    for row in questions:
+        if not isinstance(row.get("query"), str) or not isinstance(row.get("id"), str):
+            continue
+        for previous in development:
+            if not isinstance(previous.get("query"), str):
+                errors.append("invalid development reference")
+                continue
+            jaccard, chars = _similarity(row["query"], previous["query"])
+            if _normal(row["query"]) == _normal(previous["query"]) or jaccard >= 0.8 or chars >= 0.9:
+                errors.append("exact or near duplicate development query")
+            elif jaccard >= 0.25 or chars >= 0.65:
+                decision = screened.get(row["id"])
+                if decision is None:
+                    errors.append("suspected semantic overlap needs screening decision")
+                elif decision["decision"] != "retain":
+                    errors.append("screening excluded question remains in benchmark")
+    return sorted(set(errors))
+
+
+def _load(files: Mapping[str, Path]) -> tuple[dict, list, list, list, list, list, list]:
+    protocol = json.loads(files["protocol"].read_text(encoding="utf-8"))
+    return (protocol, read_jsonl(files["questions"]), read_jsonl(files["first"]), read_jsonl(files["second"]),
+            read_jsonl(files["adjudications"]), read_jsonl(files["development"]), read_jsonl(files["decisions"]))
+
+
+def _summaries(questions: Sequence[Mapping], first: Sequence[Mapping], second: Sequence[Mapping],
+               adjudications: Sequence[Mapping]) -> dict:
+    left = {row["id"]: row for row in first}
+    resolutions = {row["id"]: row for row in adjudications}
+    final = {row["id"]: resolutions.get(row["id"], left[row["id"]]) for row in questions}
+    labelers = sorted({row["labeler"] for row in (*first, *second)})
+    return {
+        "dataset_sha256": _digest([(row["id"], row["query"],
+                                    [sorted(value) if isinstance(value, frozenset) else value
+                                     for value in _meaning(final[row["id"]])]) for row in questions]),
+        "query_set_sha256": labeling.query_set_sha256(questions),
+        "class_distribution": dict(Counter(row["query_class"] for row in final.values())),
+        "query_origin_distribution": dict(Counter(row["origin"] for row in questions)),
+        "scenario_distribution": dict(Counter(tag for row in questions for tag in row["scenario_tags"])),
+        "labeler_count_summary": {"unique_first_and_second": len(labelers),
+                                  "two_pass_rows": len(questions), "adjudicated_rows": len(adjudications)},
+    }
+
+
+def freeze(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], evaluator_files: Sequence[Path],
+           *, frozen_at: str) -> dict:
+    require_private_path(manifest)
+    if manifest.exists():
+        raise ValueError("benchmark is already frozen")
+    protocol, questions, first, second, adjudications, development, decisions = _load(files)
+    errors = validate(protocol, questions, first, second, adjudications, development, decisions, books)
+    required_evaluator = protocol.get("one_shot_evaluator_path")
+    if required_evaluator and (REPO_ROOT / required_evaluator).resolve() not in {path.resolve() for path in evaluator_files}:
+        errors.append("one-shot evaluator is not pinned")
+    if errors:
+        raise ValueError("benchmark invalid: " + "; ".join(errors))
+    datetime.fromisoformat(frozen_at.replace("Z", "+00:00"))
+    record = {"schema": SCHEMA, "benchmark_id": protocol["benchmark_id"], "frozen_at": frozen_at,
+              "status": "frozen_awaiting_owner_access_attestation", "adjudication_status": "complete",
+              **_summaries(questions, first, second, adjudications),
+              "file_sha256": {name: labeling.file_sha256(path) for name, path in files.items()},
+              "evaluator_sha256": _evaluator_pins(evaluator_files),
+              "guide_version": protocol["guide_version"], "guide_sha256": labeling.file_sha256(BLIND_GUIDE),
+              "base_guide_sha256": labeling.file_sha256(labeling.CURRENT_GUIDE),
+              "corpus": corpus_pins(books),
+              "collection_protocol_version": protocol["collection_protocol_version"],
+              "evaluation_protocol_version": protocol["evaluation_protocol_version"],
+              "source_code_version": protocol.get("source_code_version", "uncommitted-preparation"),
+              "provenance": protocol.get("provenance", "owner-controlled private collection")}
+    payload = json.dumps(record, indent=2, sort_keys=True) + "\n"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(manifest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    return record
+
+
+def verify(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], evaluator_files: Sequence[Path]) -> list[str]:
+    require_private_path(manifest)
+    if not manifest.is_file():
+        return ["benchmark is not frozen"]
+    record = json.loads(manifest.read_text(encoding="utf-8"))
+    errors = []
+    if (record.get("schema") != SCHEMA or record.get("adjudication_status") != "complete" or
+            record.get("status") != "frozen_awaiting_owner_access_attestation"):
+        errors.append("unsupported or incomplete freeze manifest")
+    if set(record.get("file_sha256", {})) != set(files):
+        errors.append("freeze input inventory changed")
+    for name, path in files.items():
+        if record.get("file_sha256", {}).get(name) != labeling.file_sha256(path):
+            errors.append(f"frozen {name} changed")
+    current = _evaluator_pins(evaluator_files)
+    if current != record.get("evaluator_sha256"):
+        errors.append("evaluation code or rule changed")
+    if corpus_pins(books) != record.get("corpus"):
+        errors.append("corpus content or metadata changed")
+    if labeling.file_sha256(BLIND_GUIDE) != record.get("guide_sha256") or labeling.file_sha256(labeling.CURRENT_GUIDE) != record.get("base_guide_sha256"):
+        errors.append("labeling guide changed")
+    protocol, questions, first, second, adjudications, development, decisions = _load(files)
+    errors += validate(protocol, questions, first, second, adjudications, development, decisions, books)
+    if errors:
+        return sorted(set(errors))
+    required_evaluator = protocol.get("one_shot_evaluator_path")
+    if required_evaluator and (REPO_ROOT / required_evaluator).resolve() not in {path.resolve() for path in evaluator_files}:
+        errors.append("one-shot evaluator is not pinned")
+    for key, value in _summaries(questions, first, second, adjudications).items():
+        if record.get(key) != value:
+            errors.append(f"freeze summary {key} changed")
+    for key, value in (("benchmark_id", protocol.get("benchmark_id")),
+                       ("guide_version", protocol.get("guide_version")),
+                       ("collection_protocol_version", protocol.get("collection_protocol_version")),
+                       ("evaluation_protocol_version", protocol.get("evaluation_protocol_version")),
+                       ("source_code_version", protocol.get("source_code_version", "uncommitted-preparation"))):
+        if record.get(key) != value:
+            errors.append(f"freeze provenance {key} changed")
+    return errors
+
+
+def assert_evaluation_ready(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook],
+                            evaluator_files: Sequence[Path], attestation: Path) -> None:
+    """Procedural preflight only. This does not run retrieval or prove one-shot access."""
+    errors = verify(manifest, files, books, evaluator_files)
+    if errors:
+        raise ValueError("frozen benchmark verification failed: " + "; ".join(errors))
+    require_private_path(attestation)
+    if not attestation.is_file():
+        raise ValueError("owner access attestation required")
+    stated = json.loads(attestation.read_text(encoding="utf-8"))
+    frozen = json.loads(manifest.read_text(encoding="utf-8"))
+    if (stated.get("benchmark_id") != frozen["benchmark_id"] or
+            stated.get("manifest_sha256") != labeling.file_sha256(manifest) or
+            stated.get("access_isolation_verified") is not True or not stated.get("owner_id") or
+            not stated.get("evaluation_record_path")):
+        raise ValueError("owner access attestation is incomplete or stale")
