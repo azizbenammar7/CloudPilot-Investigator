@@ -74,11 +74,11 @@
       "image": "14-a-health.png",
       "section": "SCENARIO A · VERIFICATION",
       "title": "Then it checks health.",
-      "body": "A verification call read the sandbox state: checkout-api healthy on v2.4.0, 0.3 percent errors, 720 ms P95, incident resolved.",
+      "body": "A verification call checked the service. The final sandbox snapshot shows checkout-api healthy on v2.4.0, 0.3 percent errors, 720 ms P95, incident resolved.",
       "callout": "HEALTHY · V2.4.0 · RESOLVED",
       "caption": "Final values are simulated sandbox state, not production telemetry.",
       "source": "INC-1042 · verify_service_health audit and final snapshot",
-      "narration": "It then verified health. The sandbox shows the service healthy on version two point four point zero, and the incident resolved."
+      "narration": "It then called the health check. The final sandbox shows the service healthy on version two point four point zero, and the incident resolved."
     },
     {
       "duration": 11,

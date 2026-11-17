@@ -26,6 +26,15 @@ const defaultScenes = [
 ];
 const storyboard = process.argv[3] ? JSON.parse(await readFile(resolve(process.argv[3]),'utf8')) : null;
 const scenes = storyboard ? storyboard.scenes : defaultScenes;
+if (storyboard) {
+  const fields = ['duration','image','section','title','body','callout','caption','source','narration'];
+  if (typeof storyboard.disclosure !== 'string' || !storyboard.disclosure.trim()) throw new Error('Storyboard needs an on-screen disclosure');
+  if (!Number.isInteger(storyboard.total_seconds)) throw new Error('Storyboard needs integer total_seconds');
+  if (!Array.isArray(scenes) || !scenes.length) throw new Error('Storyboard needs scenes');
+  for (const [index,scene] of scenes.entries()) for (const field of fields) {
+    if (field === 'duration' ? !(scene.duration > 0) : typeof scene[field] !== 'string') throw new Error(`Scene ${index+1} has an invalid ${field}`);
+  }
+}
 const expectedTotal = storyboard ? storyboard.total_seconds : 160;
 const topnote = storyboard ? storyboard.disclosure : 'RECORDED REAL AGENT · SIMULATED SERVICE';
 if (scenes.reduce((sum,scene)=>sum+scene.duration,0)!==expectedTotal) throw new Error(`Storyboard must total ${expectedTotal} seconds`);

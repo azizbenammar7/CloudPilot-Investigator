@@ -8,7 +8,6 @@ Output stays in the directory passed on the command line, which must be outside 
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -19,9 +18,10 @@ NAME = "CloudPilot-Investigator-linkedin-1080p"
 
 
 def inside_git(path: Path) -> bool:
-    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
-                            capture_output=True, text=True)
-    return result.returncode == 0 and result.stdout.strip() == "true"
+    """True when path or any ancestor holds a .git entry; fails closed for a missing directory."""
+    if not path.is_dir():
+        raise SystemExit(f"Output directory does not exist: {path}")
+    return any((parent / ".git").exists() for parent in (path, *path.parents))
 
 
 def main() -> None:

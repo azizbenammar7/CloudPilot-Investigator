@@ -17,7 +17,7 @@ The existing demo was accurate and well tested: two scenario pages, a 35-step re
 
 | Issue | Fix on this branch |
 | --- | --- |
-| The hero stated a principle but not what the product does. | Plain value proposition: the agent gathers evidence through OAuth-protected MCP tools, may propose a rollback, and cannot execute it until a human approves. |
+| The hero stated a principle but not what the product does. | Plain value proposition: the agent gathers evidence through OAuth-protected MCP tools, may propose a rollback, and cannot execute it until a human approves. It does not claim the Phase 5A proposal policy (merged 2026-10-28) governed the earlier Scenario A run. |
 | No single picture of Agent → MCP → evidence → human approval → verified recovery. | A five-step "How it works" strip with a dashed **human approval gate** between decide and approve. Each step is labelled *Recorded agent* or *Human only*; step 3 notes that Scenario B stops there. |
 | The top-bar label `RECORDED · SIMULATED` was terse. | It now reads **Recorded AI agent execution · Simulated infrastructure** on every page and viewport. |
 | The overview did not separate live evidence from offline work. | A "What is real, what is offline" panel: recorded live runs; offline RAG not yet used by the live agent; synthetic evaluations that do not measure live-agent accuracy; the 120-question benchmark awaiting human labels. |
@@ -47,11 +47,11 @@ Persistent on-screen disclosure: **Recorded AI agent execution · Simulated infr
 | 0:32–0:40 | Replay step 21, agent proposal | Propose, then stop. · PROPOSAL PENDING | It proposed rolling back to the last stable version, then stopped. The agent has no approval tool. |
 | 0:40–0:48 | Replay step 24, human approval | A human approves. · ONE RECORDED HUMAN APPROVAL | A human reviewer approved that exact proposal, once, in an authenticated dashboard. |
 | 0:48–0:58 | Replay step 32, rollback executed | Executed once, in a sandbox. · ONE SIMULATED ROLLBACK | Continuing the same Cominty thread, the agent executed the approved rollback once, in a SQLite sandbox, not real cloud infrastructure. |
-| 0:58–1:08 | Replay step 33, health verification | Then it checks health. · HEALTHY · V2.4.0 · RESOLVED | It then verified health. The sandbox shows the service healthy on version two point four point zero, and the incident resolved. |
+| 0:58–1:08 | Replay step 33, health verification | Then it checks health. · HEALTHY · V2.4.0 · RESOLVED | It then called the health check. The final sandbox shows the service healthy on version two point four point zero, and the incident resolved. |
 | 1:08–1:19 | Scenario B before/after | Sometimes the right answer is: wait. · 0 PROPOSALS · 0 EXECUTIONS | In a separate recorded run, the evidence was incomplete. The agent made no proposal, recorded needs more evidence, and left the incident open. |
 | 1:19–1:27 | Overview "What is real, what is offline" | Every step is replayable. | Recorded agent execution. Simulated infrastructure. Every step backed by evidence you can replay. |
 
-Captions on the cards keep the limits visible: timing does not prove sole cause; final values are simulated sandbox state; a provider failure in Scenario B was plausible but unconfirmed. The storyboard source is [`frontend/demo/video/linkedin-storyboard.json`](../frontend/demo/video/linkedin-storyboard.json).
+Captions on the cards keep the limits visible: the health values come from the final sandbox snapshot, not the health-call response; timing does not prove sole cause; final values are simulated sandbox state; a provider failure in Scenario B was plausible but unconfirmed. The storyboard source is [`frontend/demo/video/linkedin-storyboard.json`](../frontend/demo/video/linkedin-storyboard.json).
 
 ### Rendering locally (no network)
 
