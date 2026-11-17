@@ -578,15 +578,21 @@ def validate_structure(protocol: Mapping, questions: Sequence[Mapping], first: S
             errors.append("scenario coverage minimum not met")
     if isinstance(poison_minimum, int) and len(used_poison_fixtures) < poison_minimum:
         errors.append("poison fixture diversity minimum not met")
-    screened = {}
+    # A screening record may document a question already removed from the final file, but an
+    # exclusion is binding whenever its question is present, whatever the lexical similarity.
+    screened, excluded = {}, set()
     for row in decisions:
         if (not all(isinstance(row.get(key), str) and row[key] for key in ("id", "decision", "reviewer", "reason"))
-                or row.get("decision") not in ("retain", "exclude")):
+                or row.get("decision") not in ("retain", "exclude") or not _QUESTION_ID.fullmatch(row["id"])):
             errors.append("invalid screening decision")
             continue
         if row["id"] in screened:
             errors.append("duplicate screening decision")
         screened[row["id"]] = row
+        if row["decision"] == "exclude":
+            excluded.add(row["id"])
+    if excluded & {row.get("id") for row in questions if isinstance(row.get("id"), str)}:
+        errors.append("screening excluded question remains in benchmark")
     for row in questions:
         if not isinstance(row.get("query"), str) or not isinstance(row.get("id"), str):
             continue
@@ -597,12 +603,8 @@ def validate_structure(protocol: Mapping, questions: Sequence[Mapping], first: S
             jaccard, chars = _similarity(row["query"], previous["query"])
             if _normal(row["query"]) == _normal(previous["query"]) or jaccard >= 0.8 or chars >= 0.9:
                 errors.append("exact or near duplicate development query")
-            elif jaccard >= 0.25 or chars >= 0.65:
-                decision = screened.get(row["id"])
-                if decision is None:
-                    errors.append("suspected semantic overlap needs screening decision")
-                elif decision["decision"] != "retain":
-                    errors.append("screening excluded question remains in benchmark")
+            elif (jaccard >= 0.25 or chars >= 0.65) and row["id"] not in screened:
+                errors.append("suspected semantic overlap needs screening decision")
     return sorted(set(errors))
 
 
