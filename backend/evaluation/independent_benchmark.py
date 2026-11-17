@@ -6,13 +6,14 @@ Hashes detect mutation; reviewer independence and access isolation need owner co
 from __future__ import annotations
 
 import hashlib
+import ast
 import json
 import os
 import re
 from collections import Counter
 from datetime import datetime
 from difflib import SequenceMatcher
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Mapping, Sequence
 
 from app.knowledge.corpus import REPO_ROOT, Runbook
@@ -26,6 +27,49 @@ SCHEMA = "cloudpilot.independent-rag-benchmark/v1"
 # Independently reviewed v1 policy, pinned outside the user-selected protocol file.
 # A new protocol version needs a separately reviewed code change and owner approval.
 APPROVED_PROTOCOL_SHA256 = "9bc3b2ad131149cd29a272ddd0bbaf2b4ac9e70c6fe59ed7a541638eb56ca765"
+# Reviewed local evaluation closure. Runbooks, adversarial fixtures, private input
+# files and model artifacts have separate content/policy pins below and in the
+# offline provider. Keep this list explicit; the import check catches new local
+# imports, while runtime-loaded assets require source review.
+ONE_SHOT_EVALUATOR = "scripts/evaluate_independent_rag_once.py"
+EVALUATOR_SOURCE_FILES = (
+    "backend/app/__init__.py",
+    "backend/app/telemetry.py",
+    "backend/app/knowledge/__init__.py",
+    "backend/app/knowledge/chunking.py",
+    "backend/app/knowledge/corpus.py",
+    "backend/app/knowledge/engine.py",
+    "backend/app/knowledge/grounding.py",
+    "backend/app/knowledge/index.py",
+    "backend/app/knowledge/rag_eval.py",
+    "backend/app/knowledge/retrievers.py",
+    "backend/app/knowledge/synonyms.py",
+    "backend/app/knowledge/text.py",
+    "backend/app/knowledge/untrusted.py",
+    "backend/evaluation/embedding_model.py",
+    "backend/evaluation/external_sample.py",
+    "backend/evaluation/independent_benchmark.py",
+    "backend/evaluation/labeling.py",
+    "backend/evaluation/neural_eval.py",
+    "backend/evaluation/onnx_provider.py",
+    "backend/evaluation/sealed_eval.py",
+    "backend/evaluation/vector_cache.py",
+    "scripts/prepare_independent_rag_benchmark.py",
+    "scripts/rag_relevance_research.py",
+    ONE_SHOT_EVALUATOR,
+)
+EVALUATOR_ASSET_FILES = (
+    "backend/evaluation/rag/queries.json",  # visible historical regression only
+    "backend/evaluation/rag_v2/dev_v1.jsonl",
+    "backend/evaluation/rag_v2/pilot/labels.csv",
+    "backend/evaluation/rag_v2/sre_synonyms_v2.json",
+    "backend/requirements-bootstrap.lock.txt",
+    "backend/requirements-dev.lock.txt",
+    "backend/requirements.lock.txt",
+    "docs/PHASE_7A4_BLIND_LABELING_GUIDE.md",
+    "docs/RAG_LABELING_GUIDE.md",
+    "docs/phase-7a4-benchmark-protocol.json",
+)
 BLIND_GUIDE = REPO_ROOT / "docs" / "PHASE_7A4_BLIND_LABELING_GUIDE.md"
 _SUBSTANTIVE = ("query_class", "answerability", "primary_docs", "supporting_docs", "expected_flag")
 _QUESTION_FIELDS = ("id", "query", "origin", "origin_detail", "author_id", "collection_batch", "scenario_tags",
@@ -96,9 +140,103 @@ def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _inventory_path(relative: str) -> Path:
+    """Resolve one reviewed repository path without following a symlink out."""
+    name = PurePosixPath(relative)
+    if (not relative or name.is_absolute() or name.as_posix() != relative or
+            any(part in (".", "..") for part in relative.split("/")) or "\\" in relative):
+        raise ValueError("evaluator file inventory has an unsafe path")
+    path = REPO_ROOT / relative
+    cursor = REPO_ROOT
+    for part in name.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise ValueError("evaluator file inventory has a symlink")
+    if not path.is_file() or not path.resolve().is_relative_to(REPO_ROOT.resolve()):
+        raise ValueError("evaluator file inventory has a missing or external file")
+    return path
+
+
+def _local_module_paths(path: Path) -> set[str]:
+    """Find statically imported project modules; runtime imports need review."""
+    relative = path.relative_to(REPO_ROOT).as_posix()
+    package = relative.removeprefix("backend/").split("/")[:-1]
+    if relative.startswith("scripts/"):
+        package = []
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+    found = set()
+
+    def add_module(parts: list[str]) -> None:
+        if not parts:
+            return
+        if parts[0] in ("app", "evaluation"):
+            base = PurePosixPath("backend", *parts)
+            prefix = "backend"
+        elif parts[0] == "scripts":
+            base = PurePosixPath(*parts)
+            prefix = ""
+        elif (REPO_ROOT / "scripts" / f"{parts[0]}.py").exists():
+            base = PurePosixPath("scripts", *parts)
+            prefix = "scripts"
+        else:
+            return
+        for candidate in (f"{base}.py", f"{base}/__init__.py"):
+            if (REPO_ROOT / candidate).is_file() or (REPO_ROOT / candidate).is_symlink():
+                found.add(candidate)
+        for length in range(1, len(parts)):
+            initializer = f"{PurePosixPath(prefix, *parts[:length])}/__init__.py" if prefix else f"{PurePosixPath(*parts[:length])}/__init__.py"
+            if (REPO_ROOT / initializer).is_file() or (REPO_ROOT / initializer).is_symlink():
+                found.add(initializer)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add_module(alias.name.split("."))
+        elif isinstance(node, ast.ImportFrom):
+            base = (package[:len(package) - node.level + 1] if node.level else []) + (node.module.split(".") if node.module else [])
+            if not node.level:
+                base = node.module.split(".") if node.module else []
+            add_module(base)
+            for alias in node.names:
+                if alias.name != "*":
+                    add_module(base + [alias.name])
+    return found
+
+
+def required_evaluator_files() -> tuple[Path, ...]:
+    """Authoritative, ordered source and asset pins for production operations."""
+    names = (*EVALUATOR_SOURCE_FILES, *EVALUATOR_ASSET_FILES)
+    if len(names) != len(set(names)):
+        raise ValueError("evaluator file inventory has duplicate entries")
+    paths = {name: _inventory_path(name) for name in names}
+    approved = json.loads(paths["docs/phase-7a4-benchmark-protocol.json"].read_text(encoding="utf-8"))
+    if _digest(approved) != APPROVED_PROTOCOL_SHA256:
+        raise ValueError("approved benchmark protocol mismatch")
+    if approved.get("one_shot_evaluator_path") != ONE_SHOT_EVALUATOR:
+        raise ValueError("evaluator file inventory has the wrong one-shot source")
+    reviewed = set(EVALUATOR_SOURCE_FILES)
+    for name in EVALUATOR_SOURCE_FILES:
+        if _local_module_paths(paths[name]) - reviewed:
+            raise ValueError("evaluator file inventory omits a local import")
+    return tuple(paths[name] for name in sorted(paths))
+
+
+def _checked_evaluator_files(paths: Sequence[Path]) -> tuple[Path, ...]:
+    required = required_evaluator_files()
+    try:
+        supplied = tuple(paths)
+        if (len(supplied) != len(required) or len(set(supplied)) != len(supplied) or
+                any(not isinstance(path, Path) or not path.is_absolute() or ".." in path.parts for path in supplied) or
+                set(supplied) != set(required)):
+            raise ValueError("evaluator file inventory differs from reviewed set")
+    except (TypeError, AttributeError) as exc:
+        raise ValueError("evaluator file inventory is malformed") from exc
+    return required
+
+
 def _evaluator_pins(paths: Sequence[Path]) -> dict[str, str]:
-    return {str(path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path): labeling.file_sha256(path)
-            for path in paths}
+    return {path.relative_to(REPO_ROOT).as_posix(): labeling.file_sha256(path)
+            for path in _checked_evaluator_files(paths)}
 
 
 def corpus_pins(books: Sequence[Runbook]) -> dict[str, str]:
@@ -439,10 +577,15 @@ def validate(protocol: Mapping, questions: Sequence[Mapping], first: Sequence[Ma
     return validate_structure(protocol, questions, first, second, adjudications, development, decisions, books)
 
 
-def _load(files: Mapping[str, Path]) -> tuple[dict, list, list, list, list, list, list]:
-    protocol = json.loads(files["protocol"].read_text(encoding="utf-8"))
+def _approved_protocol(path: Path) -> dict:
+    protocol = json.loads(path.read_text(encoding="utf-8"))
     if _digest(protocol) != APPROVED_PROTOCOL_SHA256:
         raise ValueError("approved benchmark protocol mismatch")
+    return protocol
+
+
+def _load(files: Mapping[str, Path]) -> tuple[dict, list, list, list, list, list, list]:
+    protocol = _approved_protocol(files["protocol"])
     return (protocol, read_jsonl(files["questions"]), read_jsonl(files["first"]), read_jsonl(files["second"]),
             read_jsonl(files["adjudications"]), read_jsonl(files["development"]), read_jsonl(files["decisions"]))
 
@@ -471,6 +614,8 @@ def freeze(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], 
     require_private_path(manifest)
     if manifest.exists():
         raise ValueError("benchmark is already frozen")
+    _approved_protocol(files["protocol"])
+    evaluator_files = _checked_evaluator_files(evaluator_files)
     protocol, questions, first, second, adjudications, development, decisions = _load(files)
     errors = validate(protocol, questions, first, second, adjudications, development, decisions, books)
     required_evaluator = protocol.get("one_shot_evaluator_path")
@@ -503,7 +648,11 @@ def verify(manifest: Path, files: Mapping[str, Path], books: Sequence[Runbook], 
     require_private_path(manifest)
     if not manifest.is_file():
         return ["benchmark is not frozen"]
+    _approved_protocol(files["protocol"])
+    evaluator_files = _checked_evaluator_files(evaluator_files)
     record = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(record, dict) or not isinstance(record.get("file_sha256"), dict) or not isinstance(record.get("evaluator_sha256"), dict):
+        return ["unsupported or incomplete freeze manifest"]
     errors = []
     if (record.get("schema") != SCHEMA or record.get("adjudication_status") != "complete" or
             record.get("status") != "frozen_awaiting_owner_access_attestation"):

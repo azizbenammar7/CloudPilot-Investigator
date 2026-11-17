@@ -14,27 +14,6 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.knowledge.corpus import load_corpus  # noqa: E402
 from evaluation import independent_benchmark as benchmark  # noqa: E402
 
-EVALUATOR_FILES = tuple(ROOT / name for name in (
-    "backend/evaluation/independent_benchmark.py",
-    "backend/evaluation/labeling.py",
-    "backend/app/knowledge/rag_eval.py",
-    "backend/app/knowledge/engine.py",
-    "backend/app/knowledge/corpus.py",
-    "backend/app/knowledge/chunking.py",
-    "backend/app/knowledge/index.py",
-    "backend/app/knowledge/retrievers.py",
-    "backend/app/knowledge/synonyms.py",
-    "backend/evaluation/neural_eval.py",
-    "backend/evaluation/onnx_provider.py",
-    "backend/evaluation/embedding_model.py",
-    "backend/evaluation/rag_v2/sre_synonyms_v2.json",
-    "scripts/rag_relevance_research.py",
-    "scripts/prepare_independent_rag_benchmark.py",
-    "backend/requirements.lock.txt",
-    "backend/requirements-dev.lock.txt",
-))
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("export-visible", "check", "freeze", "verify", "preflight"))
@@ -71,14 +50,13 @@ def main() -> int:
                 benchmark.require_private_path(path)
         benchmark.require_private_path(args.manifest)
         books = load_corpus()
-        evaluator_files = EVALUATOR_FILES
+        evaluator_files = ()
         if args.command in ("freeze", "verify", "preflight"):
-            protocol = json.loads(files["protocol"].read_text(encoding="utf-8"))
-            expected = ROOT / protocol.get("one_shot_evaluator_path", "")
+            expected = ROOT / benchmark.ONE_SHOT_EVALUATOR
             if (args.one_shot_evaluator is None or not expected.is_file() or
                     args.one_shot_evaluator.resolve() != expected.resolve() or not expected.resolve().is_relative_to(ROOT)):
                 raise ValueError("reviewed one-shot evaluator source is required before freeze or verification")
-            evaluator_files += (expected,)
+            evaluator_files = benchmark.required_evaluator_files()
         if args.command == "check":
             protocol, questions, first, second, adjudications, development, decisions = benchmark._load(files)
             problems = benchmark.validate(protocol, questions, first, second, adjudications, development, decisions, books)

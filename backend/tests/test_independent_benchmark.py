@@ -1,6 +1,7 @@
 """Synthetic rows only; no held-out benchmark content is loaded by this suite."""
 import copy
 import json
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -151,16 +152,27 @@ def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_pa
         files[name].write_text("".join(json.dumps(row) + "\n" for row in rows))
     files["protocol"] = tmp_path / "protocol.json"
     files["protocol"].write_text(json.dumps(p))
-    source = tmp_path / "evaluator.py"
-    source.write_text("# pinned")
-    expected = bench.REPO_ROOT / p["one_shot_evaluator_path"]
-    original_hash = bench.labeling.file_sha256
-    monkeypatch.setattr(bench.labeling, "file_sha256",
-                        lambda path: "test-only-evaluator-pin" if path == expected else original_hash(path))
-    sources = [source, expected]
+    original_root = bench.REPO_ROOT
+    source_root = tmp_path / "source"
+    for name in (*bench.EVALUATOR_SOURCE_FILES, *bench.EVALUATOR_ASSET_FILES):
+        target = source_root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if name == bench.ONE_SHOT_EVALUATOR:
+            target.write_text("# disposable synthetic evaluator\n")
+        else:
+            shutil.copyfile(original_root / name, target)
+    monkeypatch.setattr(bench, "REPO_ROOT", source_root)
+    source = source_root / bench.ONE_SHOT_EVALUATOR
+    sources = bench.required_evaluator_files()
     manifest = tmp_path / "freeze.json"
     bench.freeze(manifest, files, [Book()], sources, frozen_at="2026-11-17T00:00:00Z")
     assert bench.verify(manifest, files, [Book()], sources) == []
+    for incomplete in ([], [source], list(sources[:-1])):
+        with pytest.raises(ValueError, match="evaluator file inventory"):
+            bench.verify(manifest, files, [Book()], incomplete)
+        with pytest.raises(ValueError, match="evaluator file inventory"):
+            bench.assert_evaluation_ready(manifest, files, [Book()], incomplete,
+                                          tmp_path / "missing-attestation.json")
     with pytest.raises(ValueError, match="attestation"):
         bench.assert_evaluation_ready(manifest, files, [Book()], sources, tmp_path / "missing-attestation.json")
     original_protocol = files["protocol"].read_bytes()
@@ -177,8 +189,22 @@ def test_valid_policy_manifest_still_detects_private_and_source_tampering(tmp_pa
         assert bench.verify(manifest, files, [Book()], sources)
         files[name].write_bytes(original)
     assert bench.verify(manifest, files, [Book("RB-A-001", "superseded")], sources)
-    source.write_text("# changed rule")
-    assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources)
+    for dependency in (source, source_root / "backend/app/knowledge/grounding.py",
+                       source_root / "backend/evaluation/neural_eval.py"):
+        original = dependency.read_bytes()
+        dependency.write_bytes(original + b"\n# changed rule\n")
+        assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources)
+        dependency.write_bytes(original)
+    frozen = json.loads(manifest.read_text())
+    for change in (lambda record: record["evaluator_sha256"].pop("backend/app/knowledge/grounding.py"),
+                   lambda record: record["evaluator_sha256"].update({"backend/app/knowledge/grounding.py": "0" * 64}),
+                   lambda record: record.update(evaluator_sha256={})):
+        altered = copy.deepcopy(frozen)
+        change(altered)
+        manifest.write_text(json.dumps(altered))
+        assert "evaluation code or rule changed" in bench.verify(manifest, files, [Book()], sources)
+    manifest.write_text(json.dumps(frozen))
+    assert bench.verify(manifest, files, [Book()], sources) == []
 
 
 def test_cli_rejects_user_selected_weaker_protocol_before_private_inputs(tmp_path):
