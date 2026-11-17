@@ -8,6 +8,19 @@ The [product roadmap](docs/PRODUCT_ROADMAP.md) separates verified challenge mile
 
 ![Recovered CloudPilot dashboard](docs/evidence/screenshots/05-recovered-service.jpg)
 
+## At a glance: what is real and what is offline
+
+| Claim | Status | Evidence |
+| --- | --- | --- |
+| A Cominty Managed Agent investigated incidents through real MCP tool calls | **Real, recorded.** Two recorded incident scenarios against **simulated** SQLite infrastructure; no cloud resource was changed. Scenario A (INC-1042, October 25, 2026) used two Cominty calls on one thread: `chat.start` investigated and proposed a rollback, then, after the human approval, `chat.send` continued the same thread to execute it and check health. Scenario B (INC-2043, October 28, 2026) was a single `chat.start` that recorded `needs_more_evidence` and made no proposal | [Live execution](docs/LIVE_EXECUTION.md), [Scenario B](docs/evidence/SCENARIO_B_LIVE_EVALUATION.md) |
+| The agent cannot approve its own rollback | **Enforced in code.** Approval is not an MCP tool; the store refuses execution without a recorded human approval | `backend/app/store.py`, `backend/tests/test_mcp.py` |
+| The [public demo](https://cloudpilot-investigator-demo.pages.dev/) shows the agent at work | **Recorded playback only.** The original submission demo, kept frozen: a static site with `connect-src 'none'` that runs no agent and reaches no backend. The Phase 8A overview changes are not deployed | [Public demo security](docs/PHASE_4D_SECURITY.md) |
+| Runbook retrieval (RAG) with citations and abstention | **Offline only.** BM25 over 20 synthetic runbooks, exposed as the `search_runbooks` MCP tool; no Cominty agent has called it | [Phase 7A](docs/PHASE_7A_RAG_KNOWLEDGE_ENGINE.md), [7B](docs/PHASE_7B_RUNBOOK_SEARCH.md) |
+| Safety and agent evaluations | **Synthetic, deterministic.** 26 safety cases, 13 Agent Lab fixtures and hand-labelled trajectory fixtures; they measure safeguards and evaluators, not live-agent accuracy | [Safety](docs/SAFETY_EVALUATION.md), [Agent Lab](docs/AGENT_EVALUATION_LAB.md), [trajectories](docs/AGENTIC_RAG_TRAJECTORY_EVALUATION.md) |
+| Independent 120-question RAG benchmark | **Prepared, awaiting human labels.** No result exists yet | [Phase 7A.4](docs/PHASE_7A4_BLIND_BENCHMARK.md) |
+
+CloudPilot does not include a self-built LLM or planner: all agent reasoning runs in Cominty. The repository supplies the MCP tools, authorization, approval gate, sandbox, audit trail and evaluations.
+
 ## Why an agent belongs in this workflow
 
 The agent correlates incident details, metrics, logs, and deployment history, then chooses whether a rollback proposal is warranted or more evidence is needed. In the normal sandbox, the deterministic policy supports only the documented `INC-1042` timeout mechanism; a separately marked reviewer fixture has its own reviewed timeout rule. The agent cannot grant its own approval. A reviewer approves through the authenticated React dashboard; the backend records that decision before the agent can execute the proposal. The continuation reuses the original Cominty thread, giving the agent the earlier investigation context while the MCP server enforces the current database state.
@@ -107,7 +120,9 @@ python scripts/knowledge.py search "TLS certificate expiration" --k 3
 python scripts/evaluate_rag.py --output-dir /tmp/cloudpilot-rag-eval
 ```
 
-The [retrieval benchmark](docs/RAG_EVALUATION_RESULTS.md) has 96 labelled queries with a held-out split. Exact and near-miss retrieval are strong, but held-out paraphrase recall is low (0.1) because the abstention gate drops them. All strategies are lexical; semantic embeddings were not evaluated. These figures measure retrieval only, **not agent decision quality**.
+The [retrieval benchmark](docs/RAG_EVALUATION_RESULTS.md) has 96 labelled queries with a held-out split. Exact and near-miss retrieval are strong, but held-out paraphrase recall is low (0.1) because the abstention gate drops them. The serving strategy is lexical; later development-only comparisons ([Phase 7A.3](docs/PHASE_7A3_RELEVANCE_GATE_RESULTS.md)) promoted no alternative. These figures measure retrieval only, **not agent decision quality**.
+
+The [offline trajectory harness](docs/AGENTIC_RAG_TRAJECTORY_EVALUATION.md) scores hand-labelled synthetic tool-use sequences (tool choice, order, abstention, citations, approval sequencing). It calls no model or MCP server and does not measure a real agent. [Phase 7A.4](docs/PHASE_7A4_BLIND_BENCHMARK.md) prepares an independent, blind 120-question RAG benchmark; it is **awaiting human labels** and has produced no score.
 
 ## Local installation and startup
 
@@ -134,9 +149,9 @@ Open `http://127.0.0.1:5173/`. The admin token belongs only in the dashboard's m
 
 ## Validation and delivery
 
-GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, the retrieval benchmark, dependency audits, supervised reviewer browser checks, and static public-demo browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
+GitHub Actions runs backend pytest, frontend Vitest and production builds, the existing offline safety evaluation, the incident evaluation lab, the synthetic trajectory evaluation, the retrieval benchmark, dependency audits, supervised reviewer browser checks, and static public-demo browser/security checks. No standalone lint command is configured. Historical October 25 results and scope remain in the [final engineering review](docs/FINAL_REVIEW.md).
 
-The [demo storyboard and narration](docs/DEMO_PLAN.md) use recorded execution without a new paid run. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the original invitation; some of its historical status lines predate the owner's reported submission. This repository is the source and evidence package.
+The [demo storyboard and narration](docs/DEMO_PLAN.md) use recorded execution without a new paid run. [Phase 8A](docs/PHASE_8A_PORTFOLIO_LAUNCH.md) prepares a portfolio preview of the demo and a private candidate video; neither is published. The [submission checklist](docs/SUBMISSION_CHECKLIST.md) tracks the original invitation; some of its historical status lines predate the owner's reported submission. This repository is the source and evidence package.
 
 ## Limits and next improvements
 

@@ -16,7 +16,19 @@ test('public demo stays static and replay navigation covers all 35 events', asyn
   expect(response?.headers()['content-security-policy']).toContain("connect-src 'none'");
   expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
   await expect(page.getByRole('heading', {name: /An agent should know/})).toBeVisible();
-  await expect(page.getByText('RECORDED · SIMULATED')).toBeVisible();
+  await expect(page.getByText('Recorded AI agent execution · Simulated infrastructure')).toBeVisible();
+  const workflow = page.getByRole('list', {name: 'Investigation workflow'});
+  await expect(workflow.locator('.pipeline-card')).toHaveCount(5);
+  await expect(workflow.getByRole('note')).toContainText('The agent has no approval tool');
+  // Ordered-list semantics: five real list items, none flattened with display: contents.
+  await expect(workflow.getByRole('listitem')).toHaveCount(5);
+  expect(await workflow.locator(':scope > li').evaluateAll(items => items.map(item => getComputedStyle(item).display)))
+    .not.toContain('contents');
+  // The gate sits in the human-only approval step, immediately before its card.
+  await expect(workflow.locator('li.human .approval-gate + .pipeline-card')).toContainText('Human reviewer');
+  await expect(workflow.locator('.approval-gate')).toHaveCount(1);
+  await expect(page.getByText('The live agent has not used this tool yet.')).toBeVisible();
+  await expect(page.getByText('Human labels are pending, so no result is claimed.')).toBeVisible();
   await expect(page.getByText('REMEDIATE WITH HUMAN APPROVAL')).toBeVisible();
   await expect(page.getByText('ABSTAIN AND REQUEST EVIDENCE')).toBeVisible();
   await page.getByRole('link', {name: /Explore Scenario A/}).click();
@@ -114,6 +126,7 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['tablet', 820, 118
     for (const route of ['overview', 'scenario-a', 'replay?step=15', 'scenario-b', 'safety', 'postmortem']) {
       await page.goto(`/#/${route}`);
       await expect(page.locator('h1')).toBeVisible();
+      await expect(page.getByText('Recorded AI agent execution · Simulated infrastructure')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
     }

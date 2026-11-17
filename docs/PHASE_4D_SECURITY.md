@@ -26,3 +26,11 @@ This boundary depends on publishing **only `frontend/dist-demo/`** as a static P
 - The original export contains more information than the public allowlist; publish only the generated assets. Public references such as `audit:18` identify records within the report, not a live database endpoint.
 - The SDK parent trace does not enumerate nested MCP calls. Audit rows lack formal run foreign keys. Final recovered values have no independent measurement timestamp. The release timing and telemetry support a timeout-regression hypothesis but do not prove sole causality or production impact.
 - The 22-case result measures deterministic backend and workflow safeguards on synthetic fixtures. It does not measure live-agent reliability or resistance to prompt injection at the model layer. Issue #7 records a known extra-MCP-argument validation gap that did not bypass human authorization; this static mode exposes no MCP handler.
+
+## Later updates (not part of the Phase 4D review)
+
+The sections above record the Phase 4D review as merged in PR #9 and are left as written. Later observations are kept here so the historical result is not rewritten.
+
+- **Deployment (observed 2026-11-17, Phase 8A):** `https://cloudpilot-investigator-demo.pages.dev/` served a bundle whose asset hashes equal a local `npm run build:demo` of `main` at `51da172`. This is the existing public demo, which stays frozen; it does not include the Phase 8A overview changes. Read-only GETs returned the app CSP above (including `connect-src 'none'` and `frame-ancestors 'none'`), `404` for `/api/agent-runs` and `/mcp`, and the restrictive report CSP after Cloudflare's `.html` → extensionless 308 redirect. See [Phase 8A](PHASE_8A_PORTFOLIO_LAUNCH.md).
+- **Safety case count:** the 22-case figures above are the historical Phase 4D result. The offline suite has since grown to 26 cases ([safety evaluation](SAFETY_EVALUATION.md)), and the regenerated public summary shows 26. The same limit applies to the larger suite: it measures deterministic safeguards on synthetic fixtures, not live-agent reliability.
+- **Browser tests:** the six Phase 4D Playwright tests have since been extended; the current count is in the demo suite (`frontend/demo/tests/`), not in this review.

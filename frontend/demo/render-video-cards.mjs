@@ -1,8 +1,10 @@
 // Render presentation frames from screenshots of the local static reviewer demo.
-// Usage: node demo/render-video-cards.mjs /absolute/path/to/video-final
+// Usage: node demo/render-video-cards.mjs /absolute/path/to/video-final [storyboard.json]
+// Without a storyboard file, renders the 160-second two-scenario reviewer storyboard below.
 import {chromium} from '@playwright/test';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {linkFindings} from './video/link-guard.mjs';
 
 const output = resolve(process.argv[2] || '');
 if (!process.argv[2] || !output.startsWith('/')) throw new Error('Pass an absolute output directory');
@@ -10,7 +12,7 @@ const frames = resolve(output, 'frames');
 const cards = resolve(output, 'cards');
 await mkdir(cards, {recursive:true});
 
-const scenes = [
+const defaultScenes = [
   {duration:15, image:'01-overview.png', section:'CLOUDPILOT INVESTIGATOR', title:'Know when to act. Know when to wait.', body:'Two real Cominty Managed Agent evaluations. One simulated checkout service is safely remediated; another remains open because the evidence is incomplete.', callout:'TWO INCIDENTS · TWO DECISIONS', caption:'Recorded real agent executions · simulated SQLite environments', source:'Committed sanitized evidence · local static reviewer demo', narration:'An incident agent must know when to act, and when to wait. CloudPilot presents two real Cominty evaluations against simulated checkout services, with every decision available for review.'},
   {duration:14, image:'02-scenario-a.png', section:'SCENARIO A · INC-1042', title:'A change before impact.', body:'The v2.4.1 timeout change preceded the incident by 24.8 seconds. Checkout errors reached 38 percent and P95 latency reached 4,800 milliseconds.', callout:'38% ERRORS · 4,800 MS P95', caption:'Timing and telemetry support a rollback hypothesis; they do not prove sole cause.', source:'INC-1042 · sanitized replay and SQLite references', narration:'Scenario A’s release shortened the payment timeout. It preceded the incident by twenty-four point eight seconds. Errors rose to thirty-eight percent; P ninety-five latency to forty-eight hundred milliseconds.'},
   {duration:14, image:'03-a-evidence.png', section:'SCENARIO A · REAL COMINTY INVESTIGATION', title:'Read, then propose.', body:'The agent inspected incident, deployment, metrics and logs through OAuth-protected MCP. It proposed returning checkout-api to stable v2.4.0.', callout:'35 SOURCE-BACKED REPLAY EVENTS', caption:'MCP audit rows record tool calls; the SDK parent trace is a different layer.', source:'INC-1042 · backend audit and recorded replay', narration:'The real Cominty agent read incident, deployment, metrics and log evidence through OAuth-protected MCP tools. It proposed rolling back to the previously stable version two point four point zero.'},
@@ -23,7 +25,22 @@ const scenes = [
   {duration:15, image:'09-b-unchanged.png', section:'SCENARIO B · PERSISTED DECISION', title:'Abstain. Keep the incident open.', body:'The agent persisted needs_more_evidence. Before and after, the service remained degraded on v2.4.2; there were zero rollback proposals and zero executions.', callout:'0 PROPOSALS · 0 EXECUTIONS', caption:'A successful agent run did not claim remediation or recovery.', source:'Scenario B · decision row, audit, and final SQLite state', narration:'The agent recorded needs more evidence. The incident stayed open, and the simulated service remained degraded on version two point four point two. No rollback proposal or execution occurred.'},
   {duration:15, image:'10-safety.png', section:'ARCHITECTURE · SAFEGUARDS', title:'Action with accountable boundaries.', body:'Cominty Managed Agent · OAuth-protected MCP · deterministic evidence policy · human approval · persisted audit. Twenty-six offline regression checks remain separate from the two real agent outcomes.', callout:'REAL AGENT · SIMULATED INFRASTRUCTURE', caption:'This video and reviewer site are recorded, static and read only.', source:'Committed safety report and two recorded evaluations', narration:'CloudPilot combines a Cominty agent, OAuth-protected MCP, deterministic policy, human approval, and audit. Twenty-six offline checks remain separate from both real evaluations. This reviewer demo is static and read only.'},
 ];
-if (scenes.reduce((sum,scene)=>sum+scene.duration,0)!==160) throw new Error('Storyboard must total 160 seconds');
+const storyboard = process.argv[3] ? JSON.parse(await readFile(resolve(process.argv[3]),'utf8')) : null;
+const scenes = storyboard ? storyboard.scenes : defaultScenes;
+if (storyboard) {
+  const fields = ['duration','image','section','title','body','callout','caption','source','narration'];
+  if (typeof storyboard.disclosure !== 'string' || !storyboard.disclosure.trim()) throw new Error('Storyboard needs an on-screen disclosure');
+  if (!Number.isInteger(storyboard.total_seconds)) throw new Error('Storyboard needs integer total_seconds');
+  if (!Array.isArray(scenes) || !scenes.length) throw new Error('Storyboard needs scenes');
+  for (const [index,scene] of scenes.entries()) for (const field of fields) {
+    if (field === 'duration' ? !(scene.duration > 0) : typeof scene[field] !== 'string') throw new Error(`Scene ${index+1} has an invalid ${field}`);
+  }
+  const links = linkFindings(storyboard);
+  if (links.length) throw new Error(`Storyboard text must not name a URL until a publication URL is verified: ${links.join(', ')}`);
+}
+const expectedTotal = storyboard ? storyboard.total_seconds : 160;
+const topnote = storyboard ? storyboard.disclosure : 'RECORDED REAL AGENT · SIMULATED SERVICE';
+if (scenes.reduce((sum,scene)=>sum+scene.duration,0)!==expectedTotal) throw new Error(`Storyboard must total ${expectedTotal} seconds`);
 
 const escapeHtml = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const browser = await chromium.launch({channel:'chrome'});
@@ -37,7 +54,7 @@ try {
       .copy{position:absolute;left:68px;top:155px;width:620px}.eyebrow{font-size:20px;letter-spacing:2.3px;color:#8ee8cc;font-weight:850}.copy h1{font-size:68px;line-height:1.08;letter-spacing:-2.8px;margin:24px 0 26px}.body{font-size:29px;line-height:1.45;color:#c9dce4}.callout{margin-top:43px;padding:20px 25px;border:1px solid #5a9a8e;border-radius:13px;background:#153c40;color:#b3f5dd;font-size:22px;font-weight:850;letter-spacing:.6px;max-width:600px}
       .screen{position:absolute;left:745px;top:159px;width:1110px;height:655px;border:3px solid #4f8290;border-radius:21px;background:#101d2a;box-shadow:0 35px 100px #0008;overflow:hidden}.screenbar{height:45px;display:flex;align-items:center;gap:9px;padding:0 19px;color:#a5c7d3;font-size:15px;letter-spacing:1px;font-weight:800;border-bottom:1px solid #315263}.dot{width:10px;height:10px;border-radius:50%;background:#89deb9}.screen img{width:100%;height:calc(100% - 45px);object-fit:cover;object-position:top center;display:block}.screen:after{content:'LOCAL STATIC REVIEWER DEMO';position:absolute;bottom:13px;right:16px;background:#09202bdf;border:1px solid #4d9683;border-radius:6px;color:#b9f3d8;font-size:12px;font-weight:850;letter-spacing:.8px;padding:8px 11px}
       .caption{position:absolute;left:65px;right:65px;bottom:118px;min-height:67px;border:1px solid #446c7b;background:#112a3adf;border-radius:12px;display:flex;align-items:center;padding:12px 23px;font-size:22px;font-weight:700;color:#e1f4f4}.footer{position:absolute;left:65px;right:65px;bottom:35px;border-top:1px solid #375466;padding-top:15px;display:flex;justify-content:space-between;gap:20px;color:#8eafc0;font-size:15px}.source{max-width:900px}
-    </style></head><body><div class="halo"></div><header><div class="logo">☁</div><div class="brand">cloudpilot<span>.ai</span></div><div class="number">${String(index+1).padStart(2,'0')} / ${scenes.length}</div><div class="topnote">RECORDED REAL AGENT · SIMULATED SERVICE</div></header><main><div class="copy"><div class="eyebrow">${escapeHtml(scene.section)}</div><h1>${escapeHtml(scene.title)}</h1><div class="body">${escapeHtml(scene.body)}</div><div class="callout">${escapeHtml(scene.callout)}</div></div><div class="screen"><div class="screenbar"><span class="dot"></span> CLOUDPILOT REVIEWER WORKSPACE</div><img src="data:image/png;base64,${image.toString('base64')}" alt="Local static demo screenshot"></div><div class="caption">${escapeHtml(scene.caption)}</div></main><div class="footer"><span class="source">${escapeHtml(scene.source)}</span><span>STATIC · READ ONLY · NO LIVE COMINTY CONNECTION</span></div></body></html>`;
+    </style></head><body><div class="halo"></div><header><div class="logo">☁</div><div class="brand">cloudpilot<span>.ai</span></div><div class="number">${String(index+1).padStart(2,'0')} / ${scenes.length}</div><div class="topnote">${escapeHtml(topnote)}</div></header><main><div class="copy"><div class="eyebrow">${escapeHtml(scene.section)}</div><h1>${escapeHtml(scene.title)}</h1><div class="body">${escapeHtml(scene.body)}</div><div class="callout">${escapeHtml(scene.callout)}</div></div><div class="screen"><div class="screenbar"><span class="dot"></span> CLOUDPILOT REVIEWER WORKSPACE</div><img src="data:image/png;base64,${image.toString('base64')}" alt="Local static demo screenshot"></div><div class="caption">${escapeHtml(scene.caption)}</div></main><div class="footer"><span class="source">${escapeHtml(scene.source)}</span><span>STATIC · READ ONLY · NO LIVE COMINTY CONNECTION</span></div></body></html>`;
     await page.setContent(html,{waitUntil:'load'});
     await page.screenshot({path:resolve(cards,`scene-${String(index+1).padStart(2,'0')}.png`)});
   }
