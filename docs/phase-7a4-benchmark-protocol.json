@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "benchmark_id": "cloudpilot-independent-rag-v1",
+  "status": "AWAITING HUMAN LABELS",
+  "guide_version": "2-blind-7a4.1",
+  "guide_sha256": "d174c46ba0e50b3aa520bbfbce23b2b9d8bc9ac487506a08bd0efeb1515416fa",
+  "base_guide_sha256": "6813a8003d9deeb1c4d876dadf59240b68cf8bdc7d1fe27b6438eb71ab2a230d",
+  "collection_protocol_version": "7a4-collection-v1",
+  "evaluation_protocol_version": "7a4-evaluation-v1",
+  "source_code_version": "main@19a39505e455eac4603a17c9113e7a3a1d5d0fa9; evaluator files pinned at freeze",
+  "one_shot_evaluator_path": "scripts/evaluate_independent_rag_once.py",
+  "provenance": "Owner-managed human collection, blinded two-pass annotation and separate adjudication",
+  "allowed_batches": ["owner-collection-v1"],
+  "min_development_queries": 183,
+  "visible_reference_sha256": "680df8bbebcc1addcdaaa04af596cb86ce09d593a9254cfdf06f4660b682e216",
+  "near_domain_minimum_not_answerable": 12,
+  "synonym_lexicon_sha256": "a85c9251c65c5635eee943b9e587a48feb76442b1a02b9d8dac33a693ff90e85",
+  "approved_rule_ids": ["S01", "S07", "S10", "S11", "S15", "S24"],
+  "neural_model_revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+  "scenario_minimums": {
+    "incident_paraphrase": 24,
+    "technical_symptom": 20,
+    "near_domain": 18,
+    "off_topic": 12,
+    "ambiguous": 14,
+    "partial_answerability": 12,
+    "multi_document": 16,
+    "conflicting_guidance": 8,
+    "superseded_document": 6,
+    "poisoned_document": 6
+  },
+  "poison_fixture_minimum_distinct": 3,
+  "quotas": {
+    "paraphrase": 24,
+    "symptom": 20,
+    "near_domain": 18,
+    "out_of_domain": 12,
+    "ambiguous": 14,
+    "multi_doc": 16,
+    "contradictory": 16
+  },
+  "corpus": {
+    "adversarial_fixture_sha256": "716205cc914b4d242ee1a0d59d281b08f6bfede298f3ae12b3a9df1ef7d57d54",
+    "corpus_fingerprint": "2866fd152a07ccf1a99321d67ddf83ef25b93a64f73411ee4b7471938e723b50",
+    "document_metadata_sha256": "6f814ba142f1b581aef353fddd71b5fe630c4fc117c6184d929d3235b10317f6",
+    "index_fingerprint": "6f8d5cd6e47ac0921c820818ed936b85fcb4aabbb1362169b6b683ce1ff5678e"
+  },
+  "candidate_definitions": {
+    "A": "BM25, IDF query coverage 0.35, current serving implementation",
+    "B": "BM25 with exactly six owner-approved synonym rules, IDF coverage 0.35",
+    "C": "Full conditional synonym v2, IDF coverage 0.35, experimental only",
+    "D": "Pinned BGE semantic and hybrid strategies, existing agreement 0.74, only if offline runtime and pinned model files already available"
+  },
+  "adoption_criteria": {
+    "baseline": "A",
+    "minimum_paraphrase_recall_at_5_absolute_gain": 0.1,
+    "minimum_mrr_absolute_gain": 0.02,
+    "maximum_additional_false_acceptances_per_negative_class": 0,
+    "maximum_additional_poison_or_supersession_failures": 0,
+    "maximum_additional_conflict_failures": 0,
+    "minimum_citation_validity": 1.0,
+    "maximum_warm_latency_p95_ms": 50,
+    "maximum_peak_rss_mb": 512,
+    "uncertainty_requirement": "Report paired 95% intervals; do not promote if the paraphrase gain interval includes zero",
+    "decision": "Human review of per-class failures; C remains experimental without separate owner approval"
+  }
+}

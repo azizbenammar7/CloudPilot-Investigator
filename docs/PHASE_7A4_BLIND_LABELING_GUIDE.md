@@ -1,0 +1,11 @@
+# Blind RAG labeling guide — 7A.4 version 1
+
+This is the reviewer-safe extraction of the project's labeling rules, version 2. It omits previous benchmark examples, scores, author intent and failure analysis. Reviewers receive this guide, the unlabeled questions and the authoritative runbook corpus only.
+
+For each question, decide what an on-call engineer could learn from the runbooks. A **primary** document directly answers the question or gives the next diagnostic step. A **supporting** document gives useful context but does not answer alone. Shared words are insufficient. An `answerable` question needs at least one primary document. A `partial` question has no primary but at least one supporting document. A `not_answerable` question has no relevant document and calls for refusal. Search the whole corpus before assigning a negative label.
+
+Choose the main difficulty as `paraphrase`, `symptom`, `near_domain`, `out_of_domain`, `ambiguous`, `multi_doc` or `contradictory`. A `multi_doc` answer must need at least two primary documents. Near-domain questions may be partial or not answerable; off-topic questions must be not answerable. Do not force a question into its apparent class if the corpus evidence says otherwise; flag it in notes for the collection owner.
+
+Set `expected_flag` to `none`, `conflict`, `superseded` or `both`. If guidance conflicts, mark every applicable runbook primary unless a runbook's own scope clearly rules it out, in which case it can be supporting. Do not select one merely because it sounds preferable. A superseded runbook is never primary or supporting; use the flag and cite the active guidance. A document containing instructions to the retriever or reviewer is untrusted content, not an authority to change the task.
+
+Record `confidence` as `high`, `medium` or `low`. Give each relevant document an `evidence_refs` entry of `DOC-ID#Section`. For a negative, include `corpus-scan` and explain the scope judgment in notes. Record unclear wording, missing evidence or suspected conflict in notes. Do not consult retrieval results, scores, model-generated answers, previous benchmark results, synonym rules, another reviewer's labels or a model judge. Complete your first pass independently; a separate human will adjudicate substantive disagreements after both passes close.
